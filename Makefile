@@ -4,7 +4,8 @@
 #   make                      fm1player.so
 #   make bundle               build/fm1player.lv2/ (the .so, the two .ttl files and cores/ with the *.fm1core
 #                             from ./cores, which build_cores.sh fills), the widget, its help page, LICENSE, NOTICE
-#   make test                 a host harness: loads the .so and one core from ./cores, plays it, checks audio + screen
+#   make test                 a host harness: loads the .so and one core from ./cores, plays it, checks audio + screen;
+#                             with a mock core: the knob ports, the panel's key / hold ports and the shm panel block
 # LV2_INC: the directory that holds lv2/ (Debian trixie: apt install lv2-dev)
 CC      ?= cc
 LV2_INC ?= /usr/include
@@ -22,15 +23,17 @@ bundle: fm1player.so manifest.ttl gen_ttl.py VERSION
 	cp LICENSE NOTICE build/fm1player.lv2/
 	python3 gen_ttl.py build/fm1player.lv2/fm1player.ttl build/fm1player.lv2/cores
 
-test: fm1player.so test/harness.c test/test_knobs.c test/mock_core.c
+test: fm1player.so test/harness.c test/test_knobs.c test/test_panel.c test/mock_core.c
 	$(CC) -O2 -std=gnu99 -Wall -I$(LV2_INC) -o test/harness test/harness.c -ldl -lm
 	cd test && ./harness ../fm1player.so
 	$(CC) -shared -fPIC -I. -o test/mock_core.so test/mock_core.c
 	$(CC) -O2 -std=gnu99 -w -I$(LV2_INC) -o test/test_knobs test/test_knobs.c -ldl
 	cd test && ./test_knobs ../fm1player.so
+	$(CC) -O2 -std=gnu99 -Wall -I$(LV2_INC) -o test/test_panel test/test_panel.c -ldl
+	cd test && ./test_panel ../fm1player.so
 
 clean:
-	rm -f fm1player.so test/harness test/test_knobs test/mock_core.so
+	rm -f fm1player.so test/harness test/test_knobs test/test_panel test/mock_core.so
 	rm -rf build
 
 .PHONY: bundle test clean

@@ -44,8 +44,22 @@ ports.append(("level", "Level", "0.7", "0", "1", ""))
 ports.append(("notes", "Notes as keys", "0", "0", "1", "lv2:portProperty lv2:integer , lv2:toggled ;"))
 for s, n in [("select", "Select"), ("algorithm", "Algorithm"), ("k1", "Knob 1"), ("k2", "Knob 2"), ("k3", "Knob 3"), ("k4", "Knob 4")]:
     ports.append((s, n, "64", "0", "127", "lv2:portProperty lv2:integer ;"))
-for s in ["FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+"]:
-    ports.append(("btn_" + s.lower().replace("-", "_dn").replace("+", "_up"), "Btn " + s, "0", "0", "1", "lv2:portProperty lv2:integer , lv2:toggled ;"))
+BUTTONS = ["FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+"]
+def bsym(s):
+    return s.lower().replace("-", "_dn").replace("+", "_up")
+for s in BUTTONS:
+    ports.append(("btn_" + bsym(s), "Btn " + s, "0", "0", "1", "lv2:portProperty lv2:integer , lv2:toggled ;"))
+# The device panel's ports (fm1player_lv2.c C_PRESETS ..): for a panel widget or a controller mapping, kept off zynthian's
+# control pages (pprops:notOnGUI). The PRESETS knob is relative as the others; the hold ports hold a button while 1; a key
+# port holds its key with its value as the velocity (0 up). No scale points: a port with two or more becomes a selector.
+OFF = "pprops:notOnGUI"
+ports.append(("presets", "Presets", "64", "0", "127", "lv2:portProperty lv2:integer , %s ;" % OFF))
+for s in BUTTONS:
+    ports.append(("hold_" + bsym(s), "Hold " + s, "0", "0", "1", "lv2:portProperty lv2:integer , lv2:toggled , %s ;" % OFF))
+NOTE = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+for k in range(27):
+    n = 53 + k
+    ports.append(("key_%02d" % k, "Key %s%d" % (NOTE[n % 12], n // 12 - 1), "0", "0", "127", "lv2:portProperty lv2:integer , %s ;" % OFF))
 out = HEAD % (minor, micro)
 for i, (s, n, d, lo, hi, extra) in enumerate(ports):
     out += " , [\n        a lv2:InputPort , lv2:ControlPort ;\n        lv2:index %d ; lv2:symbol \"%s\" ; lv2:name \"%s\" ;\n        lv2:default %s ; lv2:minimum %s ; lv2:maximum %s ;\n%s    ]" % (3 + i, s, n, d, lo, hi, ("        " + extra + "\n") if extra else "")

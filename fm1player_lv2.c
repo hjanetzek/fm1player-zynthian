@@ -26,6 +26,7 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <stddef.h>
 #include <lv2/core/lv2.h>
 #include <lv2/atom/atom.h>
 #include <lv2/atom/util.h>
@@ -44,7 +45,13 @@ enum {
     C_NOTES,                                            /* 0: MIDI goes to the firmware's own MIDI input; 1: notes 53..79 are the panel's keys */
     C_ENC0,                                             /* 6 endless knobs, as relative ports: SELECT ALGORITHM K1..K4 (fp_enc_role maps them) */
     C_BTN0 = C_ENC0 + 6,                                /* 14 buttons, a rising edge presses */
-    FP_NPORT = C_BTN0 + FM1P_NB
+    /* the device panel's ports (pprops:notOnGUI: for a panel widget / a controller mapping, not zynthian's pages). In index
+     * order, which is the order one run() queues them: the held buttons come before the keys, so "button held, then a key"
+     * reaches the firmware in that order even when both change in the same period */
+    C_PRESETS = C_BTN0 + FM1P_NB,                        /* the PRESETS knob, relative as the other knobs */
+    C_HOLD0,                                            /* 14 momentary buttons: held while 1 */
+    C_KEY0 = C_HOLD0 + FM1P_NB,                         /* 27 keys: 0 up, 1..127 held with that velocity */
+    FP_NPORT = C_KEY0 + FM1P_NKEY
 };
 #define FP_NCTL (FP_NPORT - C_LEVEL)
 /* The firmware and the patch are not ports: a bank/preset (LV2 state) sets them, see fp_state_save/fp_state_restore. */
@@ -52,7 +59,7 @@ static const uint8_t fp_enc_role[6] = {FM1P_E_SELECT, FM1P_E_ALGO, FM1P_E_K1, FM
 
 /* ---------------------------------------------------- host -> worker queue --- */
 typedef struct { uint8_t kind; uint8_t a; int32_t v; } fp_cmd_t;
-enum { K_MIDI, K_ENC, K_BTN, K_MASTER, K_KEY, K_ALLOFF };
+enum { K_MIDI, K_ENC, K_BTN, K_MASTER, K_KEY, K_ALLOFF, K_HOLD, K_KEYP, K_PRESET };
 #define CQ 1024u
 #define FP_STEP_MS 30u                                   /* device ms between track steps, and the default for a firmware not listed in fp_start */
 static fp_cmd_t fp_q[CQ];
@@ -131,9 +138,35 @@ static void fp_scan(const char *bundle)
 /* -------------------------------------------------------- shared-memory screen --- */
 #define SHM_MAGIC 0x31504D46u                            /* "FMP1" little endian */
 #define SHM_HDR 32u
-#define SHM_SIZE (SHM_HDR + 240u * 240u * 3u)
+#define SHM_PIX (240u * 240u * 3u)
+/* The panel block (after the pixels; header word 5 bit 0 says it is there, so a reader of the pixels only keeps working):
+ * the LEDs, what the firmware sees held, the knobs' turns, the firmware's labels. Written inside the same seq window as the
+ * pixels. Layout (little endian), version 1:
+ *     0  u32 magic "FMPB"     4 u32 version (1)     8 u32 size of the block (512)
+ *    12  u8  led_key[27]      each note key's LED, 0..255 (FM1P_LED_*)
+ *    39  u8  led_btn[14]      each button's LED, FM1P_B_* order
+ *    53  u8  led_play_green
+ *    54  u8  flags            bit 0 a firmware is running, bit 1 it halted (the plugin powers it on again), bit 2 Notes as keys
+ *    55  u8  (0)
+ *    56  u32 keys_held        bit k: key k held (ports, MIDI as keys)
+ *    60  u32 buttons_held     bit b: button b held (FM1P_B_* order; ports and taps)
+ *    64  i32 enc_turns[7]     detents given to each knob since its power-on (FM1P_E_* order: SELECT ALGO PRESETS K1..K4)
+ *    92  i32 master           the MASTER pot, 0..1023
+ *    96  u32 label_epoch      moves when a name or caption below changed
+ *   100  char firmware_id[32], firmware_name[32]
+ *   164  char button_names[14][12]   the firmware's own labels, FM1P_B_* order
+ *   332  char knob_caption[8][20]    what each knob (FM1P_E_* order, MASTER last) controls on this screen: the parameter's name,
+ *                                    "" for a navigation knob
+ *   492  u32 boots            counts power-ons (a firmware switch or a reboot): a reader lets go of what it latched
+ *   496  (zeros up to 512) */
+#define SHM_PB_OFF (SHM_HDR + SHM_PIX)
+#define SHM_PB_SIZE 512u
+#define SHM_PB_MAGIC 0x42504D46u                         /* "FMPB" little endian */
+#define SHM_SIZE (SHM_PB_OFF + SHM_PB_SIZE)
 static uint8_t *fp_shm;
 static char fp_shm_path[64];
+static volatile int fp_notes_on;                         /* Notes as keys (for the panel block's flags) */
+static uint32_t fp_boots;
 
 static void fp_shm_open(void)
 {
@@ -152,37 +185,76 @@ static void fp_shm_open(void)
             ((uint16_t *)m)[6] = 240;
             ((uint16_t *)m)[7] = 240;
             h[4] = 1;                                    /* format 1 = RGB888 */
+            h[5] = 1;                                    /* features: bit 0 the panel block */
+            h = (uint32_t *)((uint8_t *)m + SHM_PB_OFF);
+            h[0] = SHM_PB_MAGIC;
+            h[1] = 1;
+            h[2] = SHM_PB_SIZE;
             fp_shm = (uint8_t *)m;
         }
     }
     close(fd);
 }
 
-static void fp_publish(const fm1core_t *c, uint32_t now_ms, int force)
+typedef struct {                                         /* the panel block's contents after its 12-byte head */
+    uint8_t led_key[FM1P_NKEY], led_btn[FM1P_NB], led_play_green, flags, pad;
+    uint32_t keys_held, buttons_held;
+    int32_t enc_turns[FM1P_NE - 1], master;
+    uint32_t label_epoch;
+    char firmware_id[32], firmware_name[32], button_names[FM1P_NB][12], knob_caption[FM1P_NE][20];
+    uint32_t boots;
+} fp_panel_t;
+_Static_assert(sizeof(fp_panel_t) + 12u == 496u, "the panel block's layout");
+_Static_assert(offsetof(fp_panel_t, label_epoch) + 12u == 96u && offsetof(fp_panel_t, knob_caption) + 12u == 332u,
+               "the panel block's layout");
+
+static void fp_publish_raw(const uint16_t *lcd, const fp_panel_t *pb)
 {
-    static uint16_t prev[240 * 240];
-    static uint32_t last_ms;
     uint32_t seq, i;
     uint8_t *o;
     volatile uint32_t *sq;
     if (!fp_shm)
         return;
-    if (!force && !memcmp(prev, c->panel->lcd, sizeof prev) && now_ms - last_ms < 1000u)
-        return;                                          /* unchanged (a heartbeat each second of device time) */
-    memcpy(prev, c->panel->lcd, sizeof prev);
-    last_ms = now_ms;
     sq = (volatile uint32_t *)(fp_shm + 8);
     seq = *sq;
     __atomic_store_n(sq, seq | 1u, __ATOMIC_RELEASE);    /* odd: writing */
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    memcpy(fp_shm + SHM_PB_OFF + 12u, pb, sizeof *pb);
     o = fp_shm + SHM_HDR;
     for (i = 0; i < 240u * 240u; i++) {
-        uint16_t p = (uint16_t)((prev[i] >> 8) | (prev[i] << 8));   /* RGB565 as sent: big-endian */
+        uint16_t p = (uint16_t)((lcd[i] >> 8) | (lcd[i] << 8));     /* RGB565 as sent: big-endian */
         uint32_t r = (p >> 11) & 31u, g = (p >> 5) & 63u, b = p & 31u;
         *o++ = (uint8_t)((r << 3) | (r >> 2));
         *o++ = (uint8_t)((g << 2) | (g >> 4));
         *o++ = (uint8_t)((b << 3) | (b >> 2));
     }
     __atomic_store_n(sq, (seq | 1u) + 1u, __ATOMIC_RELEASE);
+}
+
+/* (no firmware running: a black screen and a block that says so, at once, so a reader drops its latches) */
+static void fp_publish_off(void)
+{
+    static uint16_t black[240 * 240];
+    fp_panel_t pb;
+    memset(&pb, 0, sizeof pb);
+    pb.boots = fp_boots;
+    pb.flags = (uint8_t)(fp_notes_on ? 4u : 0u);
+    fp_publish_raw(black, &pb);
+}
+
+static void fp_publish(const fm1core_t *c, const fp_panel_t *pb, uint32_t now_ms, int force)
+{
+    static uint16_t prev[240 * 240];
+    static fp_panel_t prev_pb;
+    static uint32_t last_ms;
+    if (!fp_shm)
+        return;
+    if (!force && !memcmp(prev, c->panel->lcd, sizeof prev) && !memcmp(&prev_pb, pb, sizeof prev_pb) && now_ms - last_ms < 1000u)
+        return;                                          /* unchanged (a heartbeat each second of device time) */
+    memcpy(prev, c->panel->lcd, sizeof prev);
+    prev_pb = *pb;
+    last_ms = now_ms;
+    fp_publish_raw(prev, pb);
 }
 
 /* ---------------------------------------------------------------- the flash --- */
@@ -223,8 +295,14 @@ typedef struct {
     char flash_path[800];
     uint32_t ms, last_frame;                             /* the device clock (Device::run_ms) */
     uint64_t frames_done;
-    uint32_t keys_held;                                  /* panel keys held through the Notes port's mode 1 */
-    uint32_t btn_held, btn_release[FM1P_NB];
+    uint32_t keys_midi, keys_port;                       /* panel keys held through MIDI (Notes as keys) / the key ports */
+    uint32_t btn_held, btn_release[FM1P_NB];             /* buttons (FM1P_B_* bits) held by a tap port, until btn_release */
+    uint32_t btn_port;                                   /* buttons held through the hold ports */
+    int32_t turns[FM1P_NE - 1];                          /* detents given per knob role since power-on (the panel block) */
+    uint32_t epoch_seen;                                 /* the core's param_epoch() the captions were read at */
+    int have_epoch;
+    char caption[FM1P_NE][20];                           /* each knob's parameter name on this screen */
+    uint32_t label_epoch;
     uint32_t saved_dirty;
     int32_t preset_at;                                   /* the Presets knob steps already given since this power-on */
     uint32_t preset_next;                                /* device ms of the next step */
@@ -365,6 +443,31 @@ static int fp_dev_open(fp_dev_t *d, int idx)
     return 1;
 }
 
+static uint32_t fp_btn_matrix(const fm1panel_t *p, uint32_t labels)   /* FM1P_B_* bits -> matrix bits */
+{
+    uint32_t m = 0, i;
+    for (i = 0; i < FM1P_NB; i++)
+        if (labels >> i & 1u)
+            m |= 1u << p->btn_id[i];
+    return m;
+}
+/* the panel's held keys and buttons: the OR of their sources. A newly held one is also a tap (FM1VST Device::keys / buttons),
+ * so a press and release between two device ms still reaches the firmware. */
+static void fp_apply_keys(fp_dev_t *d)
+{
+    fm1panel_t *p = d->c->panel;
+    uint32_t k = d->keys_midi | d->keys_port;
+    p->keys_tap |= k & ~p->keys;
+    p->keys = k;
+}
+static void fp_apply_buttons(fp_dev_t *d)
+{
+    fm1panel_t *p = d->c->panel;
+    uint32_t b = fp_btn_matrix(p, d->btn_held | d->btn_port);
+    p->buttons_tap |= b & ~p->buttons;
+    p->buttons = b;
+}
+
 static void fp_do(fp_dev_t *d, const fp_cmd_t *c)
 {
     fm1panel_t *p = d->c->panel;
@@ -375,40 +478,122 @@ static void fp_do(fp_dev_t *d, const fp_cmd_t *c)
     case K_ENC:
         if (d->tracks > 1 && c->a == FM1P_E_ALGO)
             d->track_pending += c->v;                    /* (given 30 ms apart in fp_run_ms, which follows the track) */
-        else if (c->a < FM1P_NE - 1)
+        else if (c->a < FM1P_NE - 1) {
             p->enc[p->enc_id[c->a]] += c->v * p->enc_dir[c->a];
+            d->turns[c->a] += c->v;
+        }
+        break;
+    case K_PRESET:                                       /* the PRESETS knob turned by hand: the patch count follows it */
+        p->enc[p->enc_id[FM1P_E_PRESETS]] += c->v * p->enc_dir[FM1P_E_PRESETS];
+        d->turns[FM1P_E_PRESETS] += c->v;
+        if (d->hold < 0) {
+            int32_t w = fp_preset_want + c->v;
+            d->preset_at += c->v;
+            if (d->preset_at < 0)
+                d->preset_at = 0;
+            fp_preset_want = w < 0 ? 0 : w;              /* (a host's state save keeps the patch reached this way) */
+        }
         break;
     case K_BTN:
         if (c->a < FM1P_NB) {
-            uint32_t m = 1u << p->btn_id[c->a];
-            p->buttons_tap |= m & ~p->buttons;
             d->btn_held |= 1u << c->a;
             d->btn_release[c->a] = d->ms + 60u;
-            p->buttons |= m;
+            fp_apply_buttons(d);
+        }
+        break;
+    case K_HOLD:                                         /* a = button (FM1P_B_*), v: 1 held, 0 released */
+        if (c->a < FM1P_NB) {
+            if (c->v)
+                d->btn_port |= 1u << c->a;
+            else
+                d->btn_port &= ~(1u << c->a);
+            fp_apply_buttons(d);
         }
         break;
     case K_MASTER:
         fp_master = c->v;
         p->master = c->v;
         break;
-    case K_KEY:                                          /* a = key 0..26, v: 0 off, 1..127 velocity */
+    case K_KEY:                                          /* MIDI as keys: a = key 0..26, v: 0 off, 1..127 velocity */
+    case K_KEYP:                                         /* a key port: the same */
         if (c->a < FM1P_NKEY) {
-            uint32_t bit = 1u << c->a;
+            uint32_t bit = 1u << c->a, *src = c->kind == K_KEY ? &d->keys_midi : &d->keys_port;
             if (c->v) {
-                p->key_vel[c->a] = (uint8_t)c->v;
-                p->keys_tap |= bit & ~p->keys;
-                d->keys_held |= bit;
+                if (!(p->keys & bit))
+                    p->key_vel[c->a] = (uint8_t)c->v;    /* (set before the key's bit) */
+                *src |= bit;
             } else {
-                d->keys_held &= ~bit;
+                *src &= ~bit;
             }
-            p->keys = d->keys_held;
+            fp_apply_keys(d);
         }
         break;
-    case K_ALLOFF:
-        d->keys_held = 0;
-        p->keys = 0;
+    case K_ALLOFF:                                       /* MIDI all notes off / Notes as keys turned off: what MIDI held */
+        d->keys_midi = 0;
+        fp_apply_keys(d);
         break;
     }
+}
+
+/* the panel block from the running core (clock thread) */
+static void fp_panel_fill(fp_dev_t *d, fp_panel_t *pb)
+{
+    const fm1core_t *c = d->c;
+    const fm1panel_t *p = c->panel;
+    int r, col, i;
+    memset(pb, 0, sizeof *pb);
+    if (c->keymap)
+        for (r = 1; r <= FM1P_NLINE; r++)
+            for (col = 0; col < FM1P_NCOL; col++) {
+                int id = c->keymap[r * FM1P_NCOL + col];
+                uint8_t v = p->led[col][r - 1];
+                if (id >= FM1P_NB && id < FM1P_NB + FM1P_NKEY)
+                    pb->led_key[id - FM1P_NB] = v;
+                else if (id >= 0 && id < FM1P_NB)
+                    for (i = 0; i < FM1P_NB; i++)
+                        if (p->btn_id[i] == id)
+                            pb->led_btn[i] = v;
+            }
+    pb->led_play_green = p->led_play_green;
+    pb->flags = (uint8_t)(1u | (c->halted && c->halted() ? 2u : 0u) | (fp_notes_on ? 4u : 0u));
+    pb->keys_held = p->keys;
+    for (i = 0; i < FM1P_NB; i++)
+        if (p->buttons >> p->btn_id[i] & 1u)
+            pb->buttons_held |= 1u << i;
+    memcpy(pb->enc_turns, d->turns, sizeof pb->enc_turns);
+    pb->master = p->master;
+    snprintf(pb->firmware_id, sizeof pb->firmware_id, "%s", c->id ? c->id : "");
+    snprintf(pb->firmware_name, sizeof pb->firmware_name, "%s", c->name ? c->name : "");
+    for (i = 0; i < FM1P_NB; i++)
+        snprintf(pb->button_names[i], sizeof pb->button_names[i], "%s", c->button_names[i] ? c->button_names[i] : "");
+    if (c->param_epoch && c->knob_target && c->params) {  /* the knob captions, re-read when the core's epoch moved */
+        uint32_t ep = c->param_epoch();
+        if (!d->have_epoch || ep != d->epoch_seen) {
+            char cap[FM1P_NE][20];
+            memset(cap, 0, sizeof cap);
+            for (r = 0; r < FM1P_NE - 1; r++) {
+                int32_t t = c->knob_target(r);
+                if (t >= 0 && (uint32_t)t < c->nparams) {
+                    const fm1param_t *pa = &c->params[t];
+                    if ((pa->flags & FM1P_META) && pa->target) {
+                        int32_t u = pa->target();
+                        if (u >= 0 && (uint32_t)u < c->nparams)
+                            pa = &c->params[u];
+                    }
+                    snprintf(cap[r], sizeof cap[r], "%s", pa->name ? pa->name : "");
+                }
+            }
+            if (memcmp(cap, d->caption, sizeof cap)) {
+                memcpy(d->caption, cap, sizeof cap);
+                d->label_epoch++;
+            }
+            d->epoch_seen = ep;
+            d->have_epoch = 1;
+        }
+    }
+    memcpy(pb->knob_caption, d->caption, sizeof pb->knob_caption);
+    pb->label_epoch = d->label_epoch;
+    pb->boots = fp_boots;
 }
 
 static void fp_dbg(const char *what, float v);
@@ -426,6 +611,7 @@ static void fp_run_ms(fp_dev_t *d)                       /* engine/device.cpp De
                 int dir = d->track_pending > 0 ? 1 : -1, nt = d->track + dir;
                 d->track_pending -= dir;
                 p->enc[p->enc_id[FM1P_E_ALGO]] += dir * p->enc_dir[FM1P_E_ALGO];
+                d->turns[FM1P_E_ALGO] += dir;
                 if (nt >= 0 && nt < d->tracks) {         /* (the firmware stops at the ends) */
                     d->pos[d->track] = d->preset_at;
                     d->track = nt;
@@ -442,6 +628,7 @@ static void fp_run_ms(fp_dev_t *d)                       /* engine/device.cpp De
             if (d->hold < 0 && want != d->preset_at && (int32_t)(ms - d->preset_next) >= 0) {
                 int dir = want > d->preset_at ? 1 : -1;
                 p->enc[p->enc_id[FM1P_E_PRESETS]] += dir * p->enc_dir[FM1P_E_PRESETS];
+                d->turns[FM1P_E_PRESETS] += dir;
                 d->preset_at += dir;
                 d->preset_next = ms + (d->preset_at == want && d->quiet_ms ? d->quiet_ms : d->step_ms);
                 fp_dbg("preset step: now at (device ms in next line)", (float)d->preset_at);
@@ -487,6 +674,8 @@ static void *fp_worker(void *arg)
         if (want >= 0 && (want != cur || (d.c && d.c->halted && d.c->halted()))) {
             fp_dev_close(&d);                            /* (a halted firmware rebooted itself: power it on again) */
             fp_booted = 0;
+            fp_boots++;
+            fp_publish_off();
             cur = want;                                  /* a core that fails to load is not retried until the port changes */
             if (fp_dev_open(&d, want)) {
                 fp_booted = 1;
@@ -501,17 +690,20 @@ static void *fp_worker(void *arg)
                 __atomic_store_n(&fp_qr, r + 1u, __ATOMIC_RELEASE);
             }
             if (d.btn_held) {
+                uint32_t was = d.btn_held;
                 for (i = 0; i < FM1P_NB; i++)
-                    if ((d.btn_held >> i & 1u) && (int32_t)(d.ms - d.btn_release[i]) >= 0) {
+                    if ((d.btn_held >> i & 1u) && (int32_t)(d.ms - d.btn_release[i]) >= 0)
                         d.btn_held &= ~(1u << i);
-                        d.c->panel->buttons &= ~(1u << d.c->panel->btn_id[i]);
-                    }
+                if (was != d.btn_held)
+                    fp_apply_buttons(&d);
             }
             fp_run_ms(&d);
             fp_dev_ms = d.ms;
             if (d.ms - last_pub >= 16u) {
+                fp_panel_t pb;
                 last_pub = d.ms;
-                fp_publish(d.c, d.ms, 0);
+                fp_panel_fill(&d, &pb);
+                fp_publish(d.c, &pb, d.ms, 0);
             }
             if (d.ms - last_chk >= 2000u) {              /* sounds / settings the firmware saved: keep them */
                 last_chk = d.ms;
@@ -659,6 +851,14 @@ static void fp_dbg(const char *what, float v)
     n = snprintf(b, sizeof b, "%ld.%03ld %s = %g\n", (long)t.tv_sec, t.tv_nsec / 1000000, what, (double)v);
     if (write(fp_dbg_fd, b, (size_t)n) < 0) {}
 }
+/* A relative knob port's change in detents, wrap-aware: a port taken from 127 on to 0 (or back) keeps turning, so a widget can
+ * turn a knob without end. ((v - last + 64) mod 128) - 64: a jump of 64 or more the other way is read as the short way round. */
+static int32_t fp_wrap_delta(float v, float last)
+{
+    int32_t d = (int32_t)lrintf(v - last);
+    d = ((d + 64) % 128 + 128) % 128 - 64;
+    return d;
+}
 static void fp_controls(fp_t *z)
 {
     int i;
@@ -671,14 +871,26 @@ static void fp_controls(fp_t *z)
             if (!z->have_last || v != z->last[0])
                 fp_push(K_MASTER, 0, (int32_t)(fminf(1.0f, fmaxf(0.0f, v)) * 1023.0f + 0.5f));
         } else if (i == C_NOTES - C_LEVEL) {
+            fp_notes_on = v >= 0.5f;
             if (z->have_last && v < 0.5f && z->last[i] >= 0.5f)
                 fp_push(K_ALLOFF, 0, 0);
-        } else if (i >= C_ENC0 - C_LEVEL && i < C_BTN0 - C_LEVEL) {   /* a knob: the change, in detents */
+        } else if ((i >= C_ENC0 - C_LEVEL && i < C_BTN0 - C_LEVEL) || i == C_PRESETS - C_LEVEL) {   /* a knob: the change */
             if (z->have_last && v != z->last[i]) {
-                int32_t dt = (int32_t)lrintf(v - z->last[i]);
-                if (dt)
+                int32_t dt = fp_wrap_delta(v, z->last[i]);
+                if (dt && i == C_PRESETS - C_LEVEL)
+                    fp_push(K_PRESET, FM1P_E_PRESETS, dt);
+                else if (dt)
                     fp_push(K_ENC, fp_enc_role[i - (C_ENC0 - C_LEVEL)], dt);
             }
+        } else if (i >= C_HOLD0 - C_LEVEL && i < C_KEY0 - C_LEVEL) {      /* a held button: its level */
+            int on = v >= 0.5f;
+            if (on != (z->have_last && z->last[i] >= 0.5f))
+                fp_push(K_HOLD, (uint8_t)(i - (C_HOLD0 - C_LEVEL)), on);
+        } else if (i >= C_KEY0 - C_LEVEL) {                                /* a key: 0 up, else its velocity */
+            int32_t vel = (int32_t)lrintf(fminf(127.0f, fmaxf(0.0f, v)));
+            int32_t was = z->have_last ? (int32_t)lrintf(fminf(127.0f, fmaxf(0.0f, z->last[i]))) : 0;
+            if ((vel > 0) != (was > 0))
+                fp_push(K_KEYP, (uint8_t)(i - (C_KEY0 - C_LEVEL)), vel);
         } else if (z->have_last && v >= 0.5f && z->last[i] < 0.5f) {
             fp_push(K_BTN, (uint8_t)(i - (C_BTN0 - C_LEVEL)), 0);     /* a button: rising edge */
         }
