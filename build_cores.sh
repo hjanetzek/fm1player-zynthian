@@ -10,6 +10,7 @@
 #   sh build_cores.sh choralroot fmini     only those
 #   sh build_cores.sh myid=felucca_web/core_myid.cmake:cores-submodule-name    any other FM1VST core
 # Needs: git cmake build-essential python3 python3-pil python3-fonttools   (apt install ...)
+# On musl (Alpine): libucontext-dev (linked automatically), and a Pillow with raqm (PyPI's wheel; Alpine's py3-pillow lacks it)
 # FM1VST_SRC=/path uses an existing FM1VST checkout instead of cloning one next to this script.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -76,8 +77,15 @@ foreach(_f ${CORES})
 endforeach()
 message(STATUS "cores: ${FM1_CORE_IDS}")
 EOT
+# musl (Alpine, postmarketOS / Nura) has no getcontext / makecontext / swapcontext: the FM1VST cores that use them link
+# libucontext (Alpine: libucontext-dev). --no-as-needed keeps it a DT_NEEDED of the core, which is dlopen()ed later.
+UCTX=""
+if [ -z "${FM1_NO_UCONTEXT:-}" ] && { ldd --version 2>&1 | grep -qi musl; }; then
+    UCTX="-Wl,--no-as-needed -lucontext"
+fi
 cmake -S "$BLD" -B "$BLD/b" -DCMAKE_BUILD_TYPE=Release -DCR_PYTHON="$(command -v python3)" \
-      "-DCORES=${CMAKES#;}" "-DCMAKE_C_FLAGS=-I$BLD/shim" "-DCMAKE_CXX_FLAGS=-I$BLD/shim"
+      "-DCORES=${CMAKES#;}" "-DCMAKE_C_FLAGS=-I$BLD/shim" "-DCMAKE_CXX_FLAGS=-I$BLD/shim" \
+      "-DCMAKE_SHARED_LINKER_FLAGS=${LDFLAGS:-} $UCTX" "-DCMAKE_MODULE_LINKER_FLAGS=${LDFLAGS:-} $UCTX"
 TARGETS=""
 for a in "$@"; do id=${a%%=*}; TARGETS="$TARGETS ${id}_core"; done
 cmake --build "$BLD/b" --target $TARGETS -j"$(nproc)"
