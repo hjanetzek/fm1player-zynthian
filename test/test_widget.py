@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Ronald Summers and contributors
-# Tests zynthian_widget_fm1player.py against the REAL zynthian_widget_base.py, with tkinter stubbed (no display here),
+# Tests zynthian_widget_fm1player_tk.py (the screen-only widget, used without uniwidgets) against the REAL zynthian_widget_base.py, with tkinter stubbed (no display here),
 # reading live frames from the plugin while the host harness plays it.
 #   python3 -I test_widget.py PATH/TO/zynthian-ui [harness-binary]
 import importlib.util, os, subprocess, sys, time, types
@@ -46,7 +46,7 @@ def load(name, path):
     sys.modules[name] = m; spec.loader.exec_module(m); return m
 base = load("zyngui.zynthian_widget_base", os.path.join(ui, "zyngui", "zynthian_widget_base.py")); zyngui.zynthian_widget_base = base
 here = os.path.dirname(os.path.abspath(__file__))
-w = load("zynthian_widget_fm1player", os.path.join(here, "..", "widget", "zynthian_widget_fm1player.py"))
+w = load("zynthian_widget_fm1player_tk", os.path.join(here, "..", "widget", "zynthian_widget_fm1player_tk.py"))
 
 # ---- a fake control view (parent) and processor
 class Parent:
@@ -56,15 +56,15 @@ class Proc:
 proc = Proc()
 
 check(w.MULTI_INSTANCE is True, "MULTI_INSTANCE (one widget per chain)")
-check(hasattr(w, "zynthian_widget_fm1player"), "class name equals the module name (the loader's getattr)")
-wd = w.zynthian_widget_fm1player(Parent())
+check(hasattr(w, "zynthian_widget_fm1player_tk"), "class name equals the module name (the loader's getattr)")
+wd = w.zynthian_widget_fm1player_tk(Parent())
 wd.set_processor(proc)
 check(wd.reader.mm is None, "no frame file for pid 1: not mapped, no crash")
 wd.on_size(types.SimpleNamespace(width=400, height=240))
 check(wd.side == 240, "square side is the smaller dimension (%d)" % wd.side)
 
 # default placement, as the original ZEN-1 widget: the widget does not override grid() and takes its rows from the layout
-check(not hasattr(w.zynthian_widget_fm1player, "grid") or w.zynthian_widget_fm1player.grid is Frame.grid if hasattr(Frame, "grid") else True, "grid() is the Frame's own (the control view places it)")
+check(not hasattr(w.zynthian_widget_fm1player_tk, "grid") or w.zynthian_widget_fm1player_tk.grid is Frame.grid if hasattr(Frame, "grid") else True, "grid() is the Frame's own (the control view places it)")
 wd.on_size(types.SimpleNamespace(width=500, height=300))
 check(wd.side == 300, "resized: side %d" % wd.side)
 h = subprocess.Popen([harness, "../fm1player.so"], cwd=os.path.join(here), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, FM1_DATA="/tmp/fp_widget_test"))
