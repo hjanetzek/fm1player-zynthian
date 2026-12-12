@@ -2,7 +2,8 @@
 
 One LV2 instrument that plays FM-1 firmware **cores** (`*.fm1core`, the loadable modules of
 [FM1VST](https://github.com/Quixotic7/FM1VST)) on Zynthian (Raspberry Pi 4, aarch64, Debian trixie) or any LV2 host, with a
-Zynthian widget that shows the firmware's own 240 x 240 screen. Pick the firmware with the **Firmware** port.
+Zynthian widget that shows the whole FM-1: the firmware's own 240 x 240 screen, its keys, buttons, knobs and LEDs, playable
+by touch. Pick the firmware with the banks (one per firmware) and the patch with the presets.
 
 Nine firmwares are supported: ChoralRoot, CoralFlower, Felucca, FMini, GR!MM, Echofield, Mutable Dreams, Vector37 and
 ZEN-1 (FM1VST has recipes for about 30 more). All nine have been tested on a Zynthian.
@@ -64,7 +65,7 @@ Run these in the SSH session, in `/root/fm1player`.
 
 2. Build the firmwares and the plugin bundle (`build/fm1player.lv2`). The first build downloads each firmware from its
    own repository at a pinned commit (a few hundred MB) and runs their generators: allow some minutes on a Pi 4.
-   Choose which firmwares to include; the **Firmware** port lists exactly the ones built:
+   Choose which firmwares to include; the banks list exactly the ones built:
 
         sh build.sh                       # all nine
         sh build.sh zen1 grimm felucca    # or only the ones you name
@@ -88,18 +89,30 @@ Cores are looked for in `$FM1_CORES`, then `<bundle>/cores`, then `~/.fm1player/
 
 ## Playing it
 
-The controls come in six pages of four (LV2 port groups): Main (Firmware, Select, Presets, Algorithm), Knobs
-(Knob 1..4), Mode (FX, SEL, ENV, LFO), Edit (EDIT, GLO, HOME, SAVE), Play (ARP, SEQ, PLAY, REC) and Keys (OCT-, OCT+,
-Notes as keys, Level).
+The firmware and its patch are a **bank** and a **preset** (one bank per firmware; LV2 state, so snapshots keep them).
+Changing the firmware saves the old core's flash and powers the new one on (a second or two of silence).
 
-- **Firmware**: which core runs. Changing it saves the old core's flash and powers the new one on (a second or two of silence).
+The controls on Zynthian's pages: Level, Notes as keys, Select, Algorithm, Knob 1..4, and the 14 buttons (Btn FX .. OCT+).
+
 - **Notes as keys**: off (default): MIDI goes to the firmware's own MIDI input, as on the unit over USB (its NOTES IN setting
   decides what notes do). On: notes 53..79 (F3..G5) press the panel's 27 keys with their velocity.
-- **Level**: the MASTER pot. **Select, Knob 1..4, Algorithm, Presets**: the panel's endless knobs as ports 0..127
-  (default 64); each *change* of a port turns the knob that many detents (up = clockwise). A port at its end stops:
-  turn it back.
+- **Level**: the MASTER pot. **Select, Knob 1..4, Algorithm**: the panel's endless knobs as ports 0..127 (default 64); each
+  *change* of a port turns the knob that many detents (up = clockwise). The ports wrap: 127 -> 0 is one more detent, so a
+  widget can turn a knob without end (on Zynthian's page a port stops at its end: turn it back).
 - **Btn FX .. OCT+**: the 14 buttons; a 0 -> 1 change presses the button for 60 ms of device time.
 - Sounds and settings the firmware saves live in `~/.fm1player/<core>/flash.bin` (`$FM1_DATA` to move them).
+
+**The device panel** (the widget's DEVICE view, see its help page): the whole unit with the screen embedded; touch plays the
+keys (several at once), holds buttons as long as a finger stays (FX + a black key, EDIT + a white key, a held SAVE), turns
+the knobs and shows every LED. It drives the panel ports, which are kept off Zynthian's pages (`pprops:notOnGUI`) and are
+there for any controller mapping too:
+
+- `key_00` .. `key_26` (Key F3 .. Key G5): 0 = up, 1..127 = held with that velocity.
+- `hold_fx` .. `hold_oct_up` (Hold FX .. Hold OCT+): the button is held while the port is 1.
+- `presets`: the PRESETS knob, relative and wrapping as the other knobs (the patch number the plugin keeps follows it).
+
+Several buttons and keys changed in the same audio period reach the firmware buttons first, so "a button held, then a key"
+keeps its order.
 
 ## Limits
 
@@ -109,7 +122,6 @@ Notes as keys, Level).
 - A firmware may legitimately show an empty screen (ChoralRoot's chord view with nothing held is black).
 - The audio ring keeps about 35 ms ahead, on top of the host's period.
 - The firmware's MIDI output (what the unit sends to a computer) is not forwarded.
-- The FM-1's LED lights are not shown (the widget shows the screen only).
 - Echofield and Mutable Dreams run their fm1-base browser emulator natively, Vector37 its FM-1 panel simulation (its author
   calls the FM-1 mode experimental) and ZEN-1 its firmware app behind a small platform layer. For Echofield and Mutable
   Dreams a saved item larger than 3840 bytes is not kept, and Mutable Dreams' Bluetooth is not available.
