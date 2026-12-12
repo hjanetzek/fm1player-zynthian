@@ -1,0 +1,376 @@
+#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Ronald Summers and contributors
+"""FM1Player's widget: the whole FM-1 as a uniwidgets declaration (zynthian's Tk and Qt UIs, and
+uniwidgets.standalone / amyx_ui with a jalv-hosted FM1Player): the running firmware's own screen
+embedded in the unit's panel, its 27 keys, 14 buttons, seven endless knobs, MASTER and every LED,
+played by touch (several keys at once, a button held while keys play, holds of any length).
+
+DEVICE: the panel laid out like the unit, the screen embedded (an integer scale where it fits, so
+the pixels stay sharp). SCREEN: the screen as large as fits, the knobs and buttons beside it, keys
+from a MIDI keyboard (Notes as keys). The SCREEN / DEVICE button switches.
+
+The plugin publishes its screen and a panel block (LEDs, what is held, knob turns, the firmware's
+button names and knob captions) to /dev/shm/fm1player_<pid of its host process>; this module reads
+it (FM1Shm, written from the format in ZYNTHIAN-DEVELOPERS.md). The controls drive the plugin's
+panel ports: key_00..key_26 (velocity while held), hold_* (momentary buttons), the relative knob
+ports (wrapping) and level (MASTER).
+
+zynthian's knobs: two encoder groups, A = KNOB1..KNOB4, B = SELECT, PRESETS, ALGORITHM, MASTER
+(left / right switch them; touching a knob selects its group); up / down turn SELECT (a menu's
+cursor). HOLD arms a latch: the next pressed key or button stays held until tapped again (a long
+press latches too); BACK lets go of every latch. Guards: OCT- and OCT+ (update mode on several
+firmwares, with HOME on ChoralRoot) are never held together through a latch, and ZEN-1's SAVE
+(held 3 s = reset everything) is let go of after 2.5 s when latched; fingers on the panel can do
+both deliberately.
+
+Without uniwidgets (0.2.0, API 0.6) the screen-only Tk widget (zynthian_widget_fm1player_tk.py)
+is used."""
+
+import mmap
+import os
+import struct
+import time
+
+try:
+    import uniwidgets as zw
+    _ok = tuple(getattr(zw, "API", (0, 0))) >= (0, 6) and tuple(zw.API)[0] == 0
+except Exception:
+    zw, _ok = None, False
+
+# ---- the shared memory file (ZYNTHIAN-DEVELOPERS.md, "The shared memory file") ----------------------
+
+SHM_PATH = "/dev/shm/fm1player_{}"
+SHM_MAGIC = 0x31504D46          # "FMP1"
+PB_MAGIC = 0x42504D46           # "FMPB"
+HEADER = 32
+NKEY, NBTN = 27, 14
+BUTTONS = ["FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+"]
+B = {n: i for i, n in enumerate(BUTTONS)}
+ROLES = ["SELECT", "ALGORITHM", "PRESETS", "KNOB1", "KNOB2", "KNOB3", "KNOB4"]
+
+
+def _cstr(b):
+    return bytes(b).split(b"\0", 1)[0].decode("utf-8", "replace")
+
+
+class Panel:
+    """The panel block, decoded (version 1); an empty one when the plugin publishes none"""
+
+    def __init__(self, raw=None):
+        self.raw = raw
+        if raw is None:
+            self.led_key, self.led_btn, self.green, self.flags = bytes(NKEY), bytes(NBTN), 0, 0
+            self.keys, self.buttons, self.turns, self.master, self.epoch = 0, 0, [0] * 7, 0, 0
+            self.fw_id = self.fw_name = ""
+            self.names, self.captions, self.boots = [""] * NBTN, [""] * 8, 0
+            return
+        self.led_key = raw[12:39]
+        self.led_btn = raw[39:53]
+        self.green, self.flags = raw[53], raw[54]
+        self.keys, self.buttons = struct.unpack_from("<II", raw, 56)
+        self.turns = list(struct.unpack_from("<7i", raw, 64))
+        self.master, self.epoch = struct.unpack_from("<iI", raw, 92)
+        self.fw_id, self.fw_name = _cstr(raw[100:132]), _cstr(raw[132:164])
+        self.names = [_cstr(raw[164 + 12 * i:176 + 12 * i]) for i in range(NBTN)]
+        self.captions = [_cstr(raw[332 + 20 * i:352 + 20 * i]) for i in range(8)]
+        self.boots = struct.unpack_from("<I", raw, 492)[0]
+
+
+class FM1Shm:
+    """Maps /dev/shm/fm1player_<pid> and reads consistent copies: the screen (RGB888) and the panel"""
+
+    def __init__(self):
+        self.pid = None
+        self.mm = None
+        self.fd = None
+        self.t_try = 0.0
+        self.seq = None
+        self.frame = None       # (data, w, h, seq)
+        self.panel = Panel()
+
+    def close(self):
+        for f in (lambda: self.mm.close(), lambda: os.close(self.fd)):
+            try:
+                f()
+            except Exception:
+                pass
+        self.mm = self.fd = None
+        self.seq = None
+
+    def attach(self, pid, now):
+        """Map the file of pid (again when the pid changed; while missing, once a second)"""
+        if pid != self.pid:
+            self.close()
+            self.pid, self.t_try = pid, 0.0
+            self.frame, self.panel = None, Panel()
+        if self.mm is not None or pid is None or now - self.t_try < 1.0:
+            return self.mm is not None
+        self.t_try = now
+        try:
+            self.fd = os.open(SHM_PATH.format(pid), os.O_RDONLY)
+            size = os.fstat(self.fd).st_size
+            if size < HEADER:
+                raise ValueError("short")
+            self.mm = mmap.mmap(self.fd, size, access=mmap.ACCESS_READ)
+        except Exception:
+            self.close()
+        return self.mm is not None
+
+    def read(self):
+        """Take a new frame and panel if the plugin published one; True when something changed"""
+        mm = self.mm
+        if mm is None:
+            return False
+        try:
+            magic, version, seq, w, h, fmt, feat = struct.unpack_from("<IIIHHII", mm, 0)
+            if magic != SHM_MAGIC or version != 1 or fmt != 1 or seq & 1 or seq == self.seq:
+                return False
+            n = w * h * 3
+            if w < 1 or h < 1 or HEADER + n > len(mm):
+                return False
+            data = mm[HEADER:HEADER + n]
+            raw = None
+            off = HEADER + n
+            if feat & 1 and off + 512 <= len(mm):
+                raw = mm[off:off + 512]
+            if struct.unpack_from("<I", mm, 8)[0] != seq:
+                return False        # written meanwhile: the next poll takes it
+            if raw is not None:
+                pm, pv = struct.unpack_from("<II", raw, 0)
+                raw = raw if pm == PB_MAGIC and pv == 1 else None
+            self.seq = seq
+            self.frame = (data, w, h, seq)
+            self.panel = Panel(raw)
+            return True
+        except Exception:
+            return False
+
+
+# ---- the panel ----------------------------------------------------------------------------------------
+
+NOTE = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+WHITE = [k for k in range(NKEY) if NOTE[(53 + k) % 12][-1] != "#"]
+BLACK = [k for k in range(NKEY) if NOTE[(53 + k) % 12][-1] == "#"]
+
+
+def note_name(k):
+    n = 53 + k
+    return f"{NOTE[n % 12]}{n // 12 - 1}"
+
+
+def bsym(name):
+    return name.lower().replace("-", "_dn").replace("+", "_up")
+
+
+# Firmwares and their destructive holds (the plugin's ids). OCT- + OCT+ held 5 s = update mode (ZEN-1,
+# Vector37, the fm1-base firmwares; ChoralRoot with HOME): never both through a latch. ZEN-1 SAVE held
+# 3 s = reset everything: a latched SAVE is let go of after 2.5 s.
+COMBOS = [("hold_oct_dn", "hold_oct_up")]
+LATCH_MAX = {"zen1": {"hold_save": 2500}}
+
+if _ok:
+    API = (0, 6)
+
+    # the look of the controller simulators: a flat dark surface, simple caps, the LED colours
+    SURFACE, EDGE = zw.Color("#232428"), zw.Color("#3a3b40")
+    CAP, KEYCAP = zw.Color("#33343a"), zw.Color("#2a2b30")
+    WHITE_LED, ORANGE, RED, GREEN = zw.Color("#f2f2f2"), zw.Color("#ff8c1a"), zw.Color("#ff3b30"), zw.Color("#34d058")
+    BEZEL = zw.Color("#101113")
+
+    def _surface(g, node):
+        """A backdrop: the unit's body"""
+        g.rect(1, 1, g.w - 2, g.h - 2, color=SURFACE, outline=EDGE, width=2, radius=int(8 * g.scale))
+
+    def _bezel(g, node):
+        g.rect(0, 0, g.w, g.h, color=BEZEL, outline=EDGE, width=1, radius=int(4 * g.scale))
+
+    class FM1Player(zw.Widget):
+        title = "FM1PLAYER"
+        nav = zw.Nav(updown=None, leftright="group", keep_group=("fw",))
+        margin = 2
+        mode = zw.state(0, count=2)         # 0 DEVICE, 1 SCREEN
+        fw = zw.state("")                   # the running firmware's id (labels, guards)
+        left_out = ["btn_*"]                # (the tap buttons are for zynthian's own pages)
+        optional = ["presets"] + [f"key_{k:02d}" for k in range(NKEY)] + ["hold_" + bsym(b) for b in BUTTONS]
+
+        def __init__(self):
+            self.shm = FM1Shm()
+            self.boots = None
+
+        # the shared memory: the image's source (polled at its fps), the panel with it
+
+        def frame(self):
+            now = time.monotonic()
+            if self.shm.attach(self.plugin_pid(), now) and self.shm.read():
+                pb = self.shm.panel
+                if self.boots is not None and pb.boots != self.boots:
+                    self.unlatch()          # (a firmware switch or a reboot: nothing stays held)
+                self.boots = pb.boots
+                if pb.fw_id and pb.fw_id != self.fw:
+                    self.fw = pb.fw_id
+            return self.shm.frame
+
+        @property
+        def pb(self):
+            return self.shm.panel
+
+        def fw_name(self):
+            return self.pb.fw_name or ("FM1Player" if self.shm.mm is not None else "no screen")
+
+        # the controls
+
+        def key(self, k, w, h, x, y):
+            return zw.Place(zw.Momentary(f"key_{k:02d}", label=note_name(k), value=100, shape="pill", face=KEYCAP,
+                                         color=WHITE_LED, led=lambda k=k: self.pb.led_key[k],
+                                         held=lambda k=k: self.pb.keys >> k & 1), x, y, w, h)
+
+        def button(self, name, x, y, w, h):
+            i = B[name]
+            color = ORANGE if name == "PLAY" else RED if name == "REC" else WHITE_LED
+            sym = "hold_" + bsym(name)
+            return zw.Place(zw.Momentary(sym, label=lambda i=i, name=name: self.pb.names[i] or name,
+                                         sub=lambda i=i, name=name: name if self.pb.names[i] not in ("", name) else "",
+                                         led=lambda i=i: self.pb.led_btn[i], held=lambda i=i: self.pb.buttons >> i & 1,
+                                         color=color, face=CAP, latch_max_ms=LATCH_MAX.get(self.fw, {}).get(sym)),
+                            x, y, w, h)
+
+        def encoder(self, sym, role, x, y, w, h, group):
+            r = ROLES.index(role)
+            return zw.Place(zw.Encoder(sym, label=role, caption=lambda r=r: self.pb.captions[r], face=CAP,
+                                       turns=lambda r=r: self.pb.turns[r], group=group), x, y, w, h)
+
+        def screen(self, x, y, s):
+            return [zw.Place(zw.Canvas(_bezel, fps=1), x - 8, y - 8, s + 16, s + 16),
+                    zw.Place(zw.Image(self.frame, fps=30, label="FM1Player: waiting for the screen", bg=BEZEL), x, y, s, s)]
+
+        def status(self, x, y, w, h, mode_label):
+            gap = 6
+            ws = [0.36, 0.12, 0.18, 0.16, 0.18]
+            out, cx = [], x
+            items = [zw.Label(self.fw_name(), role="text", size=0.45, align="center"), zw.NativeButton("Z"), zw.Toggle("notes", label="MIDI KEYS"),
+                     zw.Button("HOLD", on=lambda: self.latch_armed or bool(self.latched()), accent="warning",
+                               on_tap=self.hold), zw.Button(mode_label, on_tap=self.toggle_mode)]
+            for it, f in zip(items, ws):
+                cw = (w - gap * (len(ws) - 1)) * f
+                out.append(zw.Place(it, cx, y, cw, h))
+                cx += cw + gap
+            return out
+
+        def build(self):
+            if self.mode == 0:
+                return self.device()
+            return self.screen_mode()
+
+        def device(self):
+            # reference 1000 x 600 (1280 x 800: 1.28; the 380 screen is 486 px: 2x, sharp; 1920 x 1200: 3x)
+            S = 380
+            kx = 620
+            kids = [zw.Place(zw.Canvas(_surface, fps=1), 0, 0, 1000, 600)]
+            # KNOB1..4 first: their group (A) is the one selected at the start
+            kids += [self.encoder(f"k{i + 1}", f"KNOB{i + 1}", kx + i * 93, 10, 88, 108, "A") for i in range(4)]
+            # left column: MASTER, SELECT / PRESETS, ALGORITHM / OCT- OCT+
+            # (group B in zynthian's knob order: SELECT, PRESETS, ALGORITHM, MASTER)
+            kids += [self.encoder("select", "SELECT", 108, 10, 92, 100, "B"),
+                     self.encoder("presets", "PRESETS", 12, 118, 92, 100, "B"),
+                     self.encoder("algorithm", "ALGORITHM", 108, 118, 92, 100, "B"),
+                     zw.Place(zw.Knob("level", label="MASTER", group="B"), 12, 10, 92, 100),
+                     self.button("OCT-", 14, 236, 88, 60), self.button("OCT+", 110, 236, 88, 60)]
+            kids += self.screen(218, 12, S)
+            # right: the two rows of buttons, PLAY's green LED, the status strip
+            rows = [["FX", "SEL", "ENV", "LFO", "EDIT", "GLO"], ["HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC"]]
+            bw, bp = 56, 62
+            for r, names in enumerate(rows):
+                for c, name in enumerate(names):
+                    kids.append(self.button(name, kx + c * bp, 130 + r * 82, bw, 64))
+            kids.append(zw.Place(zw.Led(lambda: self.pb.green, color=GREEN), kx + 4 * bp + 18, 278, 20, 16))
+            kids += self.status(kx, 330, 372, 58, "SCREEN")
+            # the keybed: black row above, white row below, 16 whites across
+            pitch, kw = 978 / 16, 978 / 16 - 6
+            x0 = 11
+            whites = {k: i for i, k in enumerate(WHITE)}
+            for k in WHITE:
+                kids.append(self.key(k, kw, 96, x0 + whites[k] * pitch, 496))
+            for k in BLACK:
+                # between the white key below it and the next: its left neighbour's index + 0.5
+                i = whites[k - 1] + 0.5
+                kids.append(self.key(k, kw, 88, x0 + i * pitch, 402))
+            return zw.Free(1000, 600, *kids)
+
+        def screen_mode(self):
+            # reference 1000 x 600: the screen 580 (1280 x 800: 742 px, 3x = 720), the rest beside it
+            S = 580
+            kids = [zw.Place(zw.Canvas(_surface, fps=1), 0, 0, 1000, 600)]
+            kids += self.screen(10, 10, S)
+            kx, kw = 610, 94
+            encs = [("k1", "KNOB1", "A"), ("k2", "KNOB2", "A"), ("k3", "KNOB3", "A"), ("k4", "KNOB4", "A"),
+                    ("select", "SELECT", "B"), ("presets", "PRESETS", "B"), ("algorithm", "ALGORITHM", "B")]
+            for i, (sym, role, g) in enumerate(encs):
+                kids.append(self.encoder(sym, role, kx + (i % 4) * 96, 6 + (i // 4) * 100, kw, 96, g))
+            kids.append(zw.Place(zw.Knob("level", label="MASTER", group="B"), kx + 3 * 96, 106, kw, 96))
+            names = ["FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+"]
+            for i, name in enumerate(names):
+                kids.append(self.button(name, kx + (i % 4) * 96, 212 + (i // 4) * 72, 88, 64))
+            kids.append(zw.Place(zw.Led(lambda: self.pb.green, color=GREEN), kx + 2 * 96 + 34, 212 + 3 * 72 + 22, 20, 20))
+            kids += self.status(kx, 510, 380, 70, "DEVICE")
+            return zw.Free(1000, 600, *kids)
+
+        # HOLD, the mode, the guards
+
+        def hold(self):
+            if self.latched() or self.latch_armed:
+                self.latch_arm(False)
+                self.unlatch()
+            else:
+                self.latch_arm(True)
+
+        def toggle_mode(self):
+            self.mode = 1 - self.mode
+
+        def _held_by_latch(self, sym):
+            return sym in self.latched()
+
+        def can_latch(self, sym):
+            """Never two members of a destructive combo through a latch"""
+            for combo in COMBOS:
+                if sym in combo and any(o != sym and (self.value(o) >= 0.5 or self._held_by_latch(o)) for o in combo):
+                    return False
+            return True
+
+        @zw.on_set("hold_oct_dn", "hold_oct_up")
+        def guard(self, sym, value):
+            """A finger completing a destructive combo whose other half is latched: refused"""
+            if value >= 0.5:
+                for combo in COMBOS:
+                    if sym in combo and any(o != sym and self._held_by_latch(o) for o in combo):
+                        return False
+            return True
+
+        # zynthian's arrows: up / down turn SELECT (left / right: the encoder groups)
+
+        def _turn_select(self, d):
+            z = self.zctrl("select")
+            if z is None:
+                return False
+            v = int(round(z.value))
+            self.set("select", (v + d) % 128)
+            return True
+
+        def cuia_arrow_up(self, params=None):
+            return self._turn_select(-1)
+
+        def cuia_arrow_down(self, params=None):
+            return self._turn_select(1)
+
+    zynthian_widget_fm1player = zw.export(FM1Player)
+
+else:
+    # no uniwidgets (or an older one): the screen-only Tk widget
+    import importlib.util as _ilu
+    _p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "zynthian_widget_fm1player_tk.py")
+    _spec = _ilu.spec_from_file_location("zynthian_widget_fm1player_tk", _p)
+    _mod = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
+    MULTI_INSTANCE = True
+    zynthian_widget_fm1player = _mod.zynthian_widget_fm1player_tk

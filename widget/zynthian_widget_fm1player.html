@@ -1,35 +1,52 @@
 <h1>FM1Player</h1>
-<p>Plays the firmwares of the FM-1 synthesizer (FM1VST cores) as an instrument. The widget shows the running
-firmware's own 240&nbsp;x&nbsp;240 screen; the zynthian knobs turn the FM-1's knobs and press its buttons.</p>
-<p>Firmwares: ChoralRoot, CoralFlower, Felucca, FMini, GR!MM, Echofield, Mutable Dreams, Vector37 and ZEN-1.</p>
+<p>Plays the firmwares of the FM-1 synthesizer (FM1VST cores) as an instrument: ChoralRoot, CoralFlower, Felucca,
+FMini, GR!MM, Echofield, Mutable Dreams, Vector37 and ZEN-1. Pick the firmware with the <b>banks</b> (one per
+firmware) and its sound with the <b>presets</b>.</p>
 
-<h2>Widget</h2>
-<p>The firmware's screen, live, exactly as it would look on the unit. It shows "FM1Player" while the firmware
-boots. Some screens can be black for a while (ChoralRoot's chord view with no notes held).</p>
-
-<h2>Controls</h2>
-<p>Six pages of four: <b>Main</b> (Firmware, Select, Presets, Algorithm), <b>Knobs</b> (Knob 1..4), <b>Mode</b>
-(FX, SEL, ENV, LFO buttons), <b>Edit</b> (EDIT, GLO, HOME, SAVE buttons), <b>Play</b> (ARP, SEQ, PLAY, REC buttons)
-and <b>Keys</b> (OCT-, OCT+ buttons, Notes as keys, Level).</p>
+<h2>The widget</h2>
+<p>The whole FM-1: the running firmware's own screen (live, as on the unit), its 27 keys, 14 buttons, seven knobs,
+MASTER and every LED. Touch plays it like the unit: several keys at once, a button held while keys play (FX + a
+black key, EDIT + a white key, SAVE + a key), holds of any length (ZEN-1's HOME, Echofield's ENV). A finger that slides
+off a key keeps it held until it lifts.</p>
 <ul>
-<li><b>Level</b>: the FM-1's MASTER volume pot.</li>
-<li><b>Firmware</b>: which firmware runs. Changing it saves the old firmware's memory and boots the new one (a
-second or two of silence).</li>
-<li><b>Notes as keys</b>: off: MIDI goes to the firmware's MIDI input, as on the unit over USB (its NOTES IN
-setting decides what notes do). On: notes F3 to G5 (53..79) press the panel's 27 keys, with their velocity.</li>
-<li><b>Select, Knob 1..4, Algorithm, Presets</b>: the panel's endless knobs. Each step of the zynthian knob is a
-detent of the FM-1 knob, clockwise up. The controller has an end (0..127): when it stops at an end, turn it back
-a bit and go on.</li>
-<li><b>Btn FX .. Btn OCT+</b>: the 14 buttons. Switching the controller on presses the button once; switch it
-off and on again to press it again.</li>
+<li><b>DEVICE</b>: laid out like the unit, the screen embedded. <b>SCREEN</b>: the screen as large as fits, the
+knobs and buttons beside it; play the keys from a MIDI keyboard with <b>MIDI KEYS</b> on. The SCREEN / DEVICE button
+switches.</li>
+<li><b>Buttons</b> show the firmware's own names (ChoralRoot: KEY, BASS, LOCK, OPT, PERF, LOOP), the printed
+name small below; they light as on the unit (PLAY orange with its green LED, REC red, the others white).</li>
+<li><b>Keys</b> light their LED bar (chords, scales, pads, steps, as the firmware draws them); a key held from MIDI
+is drawn pressed too.</li>
+<li><b>Knobs</b>: drag up or down (one detent per small step); they turn without end. The caption under a knob says
+what it controls on the screen showing now. <b>MASTER</b> is the volume.</li>
+<li><b>MIDI KEYS</b> (Notes as keys): off: MIDI goes to the firmware's MIDI input, as on the unit over USB. On:
+notes F3 to G5 press the panel's keys with their velocity.</li>
 </ul>
+
+<h2>zynthian's knobs and buttons</h2>
+<ul>
+<li>Two knob groups: <b>KNOB1..KNOB4</b>, and <b>SELECT, PRESETS, ALGORITHM, MASTER</b>. Left / right switch
+between them; touching a knob selects its group. Each step of a zynthian knob is one detent.</li>
+<li><b>Up / down</b> turn SELECT: browse the firmware's menus without touching the screen.</li>
+<li><b>BACK</b> lets go of every latched key and button (below).</li>
+</ul>
+
+<h2>HOLD (latch)</h2>
+<p>For combinations that are awkward with one finger: tap <b>HOLD</b>, then a key or button: it stays held (an
+amber frame) until you tap it again. Tap HOLD again (or BACK) to let go of everything. Latches also go when the
+firmware changes or reboots, and when the widget hides.</p>
+<p><b>Guards</b>: some holds are destructive on the unit. OCT- + OCT+ held 5 s enters the firmware update mode on
+ZEN-1, Vector37, Echofield and Mutable Dreams (ChoralRoot: with HOME) and halts the firmware; ZEN-1's SAVE held 3 s
+resets everything. Through HOLD, OCT- and OCT+ are never held together, and a latched SAVE on ZEN-1 is let go of
+after 2.5 s. With your fingers on the panel you can still do both on purpose.</p>
 
 <h2>Tips</h2>
 <ul>
 <li>Sounds and settings saved by a firmware are kept in its own memory file, one per firmware
 (<code>~/.fm1player/&lt;firmware&gt;/flash.bin</code>). They are not part of zynthian snapshots: a snapshot recalls
-the controls, including the firmware chosen.</li>
-<li>Learn MIDI CCs on the button controllers to press the FM-1 buttons from a controller keyboard.</li>
+the bank and preset (the firmware and its patch) and the controls.</li>
+<li>zynthian's own controller pages (<b>Z</b>) have Level, Notes as keys, Select, Algorithm, Knob 1..4 and the 14
+buttons as taps (a 0 -> 1 change presses for 60 ms), for MIDI learn.</li>
 <li>One FM1Player per chain: several chains can each run their own firmware.</li>
-<li>The FM-1's LEDs and the firmware's MIDI output are not available.</li>
+<li>Some screens are black for a while (ChoralRoot's chord view with nothing held).</li>
+<li>The firmware's MIDI output is not available.</li>
 </ul>

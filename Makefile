@@ -19,7 +19,7 @@ bundle: fm1player.so manifest.ttl gen_ttl.py VERSION
 	rm -rf build/fm1player.lv2 && mkdir -p build/fm1player.lv2/cores
 	cp fm1player.so manifest.ttl build/fm1player.lv2/
 	cp cores/*.fm1core build/fm1player.lv2/cores/
-	cp widget/zynthian_widget_fm1player.py widget/zynthian_widget_fm1player.html build/fm1player.lv2/
+	cp widget/zynthian_widget_fm1player.py widget/zynthian_widget_fm1player_tk.py widget/zynthian_widget_fm1player.html build/fm1player.lv2/
 	cp LICENSE NOTICE build/fm1player.lv2/
 	python3 gen_ttl.py build/fm1player.lv2/fm1player.ttl build/fm1player.lv2/cores
 
@@ -32,8 +32,12 @@ test: fm1player.so test/harness.c test/test_knobs.c test/test_panel.c test/mock_
 	$(CC) -O2 -std=gnu99 -Wall -I$(LV2_INC) -o test/test_panel test/test_panel.c -ldl
 	cd test && ./test_panel ../fm1player.so
 
+# the device panel widget against a fake shm file and the bundle's TTL (needs pytest and uniwidgets 0.2.0)
+test-widget: bundle
+	python3 -m pytest -q test/test_device_widget.py
+
 clean:
 	rm -f fm1player.so test/harness test/test_knobs test/test_panel test/mock_core.so
 	rm -rf build
 
-.PHONY: bundle test clean
+.PHONY: bundle test test-widget clean

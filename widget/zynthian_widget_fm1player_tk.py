@@ -106,7 +106,7 @@ def _resample(name):
         return getattr(Image, name)
 
 
-class zynthian_widget_fm1player(zynthian_widget_base.zynthian_widget_base):
+class zynthian_widget_fm1player_tk(zynthian_widget_base.zynthian_widget_base):
 
     def __init__(self, parent):
         super().__init__(parent)

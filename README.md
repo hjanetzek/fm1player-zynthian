@@ -28,9 +28,10 @@ them directly and drives the device clock the way FM1VST's engine does (`engine/
 | `build_cores.sh` | builds ChoralRoot, CoralFlower, Felucca, FMini and GR!MM on Linux from FM1VST's recipes into `cores/` |
 | `build_extra_cores.sh`, `webcore/`, `zen1core/` | build Echofield, Mutable Dreams, Vector37 and ZEN-1 from their own repositories (small adapters over their emulators / firmware apps) |
 | `gen_ttl.py`, `manifest.ttl`, `fm1player.map` | the LV2 bundle description (the .ttl lists the cores found in `cores/`) |
-| `widget/zynthian_widget_fm1player.py`, `widget/zynthian_widget_fm1player.html` | the Zynthian widget (the whole control-view canvas, like the Zen-1 widget) and its help page, declared in `manifest.ttl` (`zyngui:widget`) and copied into the bundle |
+| `widget/zynthian_widget_fm1player.py`, `widget/zynthian_widget_fm1player.html` | the Zynthian widget, a [uniwidgets](https://github.com/hjanetzek/zynwidgets) declaration (Tk and Qt UIs, uniwidgets' standalone runner): the device panel with the screen embedded; its help page. Declared in `manifest.ttl` (`zyngui:widget`) and copied into the bundle |
+| `widget/zynthian_widget_fm1player_tk.py` | the screen-only Tk widget, used where uniwidgets 0.2.0 (API 0.6) isn't installed |
 | `VERSION` | the plugin version (X.Y.Z; `lv2:minorVersion` / `lv2:microVersion` in the .ttl; release tags are `vX.Y.Z`) |
-| `test/harness.c`, `test/test_widget.py` | host tests |
+| `test/harness.c`, `test/test_panel.c`, `test/test_knobs.c`, `test/test_widget.py`, `test/test_device_widget.py` | host tests (`make test`; `make test-widget` for the device panel widget, with uniwidgets) |
 | `.github/workflows/build.yml` | CI: builds the bundle with all the cores for x86_64 and arm64 (Debian trixie) and runs the host test on every push; publishes the `latest` prerelease (default branch) and `vX.Y.Z` releases |
 | `tools/firmware_sources.sh` | `SOURCES.txt` and the firmware source tarball of a release |
 | `package/`, `tools/package_pr.py` | the zynthian package (catalog [zynthian-packages](https://github.com/zynthian/zynthian-packages), Plugins/FM1Player) and the tool that sets a release in it and sends it to the catalog |
