@@ -98,6 +98,12 @@ if ids != ["none"]:
                     "    state:state [ <urn:fm1player:lv2#firmware_id> \"%s\" ; <urn:fm1player:lv2#firmware> %d ; <urn:fm1player:lv2#patch> %d ] .\n"
                     % (uri, plug, bank, lab, fid, fi, k + OFFSET.get(fid, 0)))
 
+    # The banks and presets are declared in manifest.ttl too (the LV2 preset convention): lilv 0.28 (Alpine / Nura) relates a
+    # plugin to its presets only through the manifest, and zynthian found none when they were only in presets.ttl.
+    for fi, fid in enumerate(ids):
+        man += "\n<urn:fm1player:bank:%s> a pset:Bank ; rdfs:label \"%s\" ; rdfs:seeAlso <presets.ttl> .\n" % (fid, NAMES.get(fid, fid))
+        for k in range(COUNT.get(fid, DEFAULT_COUNT)):
+            man += "<urn:fm1player:preset:%s:%03d> a pset:Preset ; lv2:appliesTo <urn:fm1player:lv2> ; rdfs:seeAlso <presets.ttl> .\n" % (fid, k)
     open(os.path.join(outdir, "presets.ttl"), "w").write(ttl)
     open(os.path.join(outdir, "manifest.ttl"), "w").write(man)
     print("banks:", len(ids), "presets:", sum(COUNT.get(i, DEFAULT_COUNT) for i in ids))
