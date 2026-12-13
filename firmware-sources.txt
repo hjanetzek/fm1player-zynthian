@@ -1,11 +1,12 @@
 # The firmware sources FM1Player's cores are built from, pinned: one git tree per line.
 #   core  path  repository  commit
 # core: the firmware (build.sh --list) the tree belongs to; its first line is the firmware itself (that commit is the
-# core's commit), further lines are its submodules (path inside it). fm1vst: FM1VST, the core recipes of the cores under fm1vst-src/.
+# core's commit), further lines are its submodules (path inside it). fm1vst: FM1VST, the core recipes of the cores under fm1vst-src/:
+# our fork's fm1player branch, upstream main (4370519) and our glue fixes, each meant for upstream.
 # path: where build_cores.sh expects the tree (relative to this repository).
 # Read by tools/fetch_sources.sh (the build scripts' downloads) and tools/firmware_sources.sh (SOURCES.txt).
 # Packagers: put each tree (e.g. an archive of the repository at the commit) at its path, then FM1_NO_FETCH=1 sh build.sh
-fm1vst        fm1vst-src                                 https://github.com/Quixotic7/FM1VST              43705192adf9b882b44ff0fdf2e6d95670820b25
+fm1vst        fm1vst-src                                 https://github.com/hjanetzek/FM1VST              fbea202ab2d3e42922e34301e90043ee0aaee13f
 choralroot    fm1vst-src/cores/ChoralRootFM1             https://github.com/Quixotic7/ChoralRootFM1.git   47a2d8048fb43b35a667135836bce46da7310ad9
 coralflower   fm1vst-src/cores/CoralFlower               https://github.com/FicusFicusov/CoralFlower      46790b943bdb5e4143212d83dc495c832eefdbb8
 felucca       fm1vst-src/cores/Felucca                   https://github.com/hugelton/Felucca.git          a099e112dafc1654127ad5c9e560257dd0d31159

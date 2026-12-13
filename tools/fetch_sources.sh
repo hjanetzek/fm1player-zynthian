@@ -20,6 +20,7 @@ for c in "$@"; do
         if [ ! -e "$dir/.git" ]; then
             mkdir -p "$dir"; git -C "$dir" init -q; git -C "$dir" remote add origin "$url"
         fi
+        git -C "$dir" remote set-url origin "$url"     # (a pin that moved to another repository, e.g. a fork)
         [ "$(git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null)" != "$commit" ] || continue
         echo "fetching $path ($url $commit)"
         GIT_LFS_SKIP_SMUDGE=1 git -C "$dir" fetch -q --depth 1 origin "$commit"
