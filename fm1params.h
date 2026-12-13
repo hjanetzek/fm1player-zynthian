@@ -238,7 +238,7 @@ static void fpp_meta_fill(const fm1core_t *c)
 static void fpp_tick(fp_dev_t *d, int frame)
 {
     const fm1core_t *c = d->c;
-    uint32_t g;
+    uint32_t g, relabel;
     if (!fpp_on(d))
         return;
     if (d->preset_at != fpp_last_preset) {               /* a Presets step: the patch loads, writes wait a little */
@@ -270,6 +270,7 @@ static void fpp_tick(fp_dev_t *d, int frame)
     }
     if (!frame)
         return;
+    relabel = fpp_label_epoch;
     if (c->param_epoch) {
         uint32_t ep = c->param_epoch();
         if (!fpp_have_epoch || ep != fpp_epoch_seen) {
@@ -287,7 +288,8 @@ static void fpp_tick(fp_dev_t *d, int frame)
         const fm1param_t *p = &c->params[fpp_slot[s].entry];
         int32_t v = p->get ? p->get() : 0;
         fpp_shm_slot_t *o = (fpp_shm_slot_t *)(fpp_blk + SHM_PP_SLOT0 + (uint32_t)s * SHM_PP_SLOTSZ);
-        if (v != o->value || !fpp_ready || !o->sym[0]) {  /* (the text only when the value moved) */
+        if (v != o->value || !fpp_ready || !o->sym[0] || relabel != fpp_label_epoch) {   /* (the text: when the
+                                                          * value moved or the descriptors may have) */
             const fm1param_t *t = fpp_slot[s].meta ? fpp_entry(c, s) : p;
             o->value = v;
             snprintf(o->sym, sizeof o->sym, "%s", fpp_slot[s].sym);

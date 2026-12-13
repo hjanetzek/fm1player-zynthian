@@ -286,6 +286,21 @@ int main(int argc, char **argv)
         meta_name(e1, &mn1, &mx1);
         for (s = 0; s < ns; s++) changed += val(s) != before[s];
         CHECK(relabelled >= 2, "E1..E8 relabelled by the patch change (%d of them)", relabelled);
+        {   /* an engine slot with value names: its text is the name of its value under the new engine */
+            int named = 0, wrong = 0;
+            for (int m = 0; m < 8; m++) {
+                uint32_t o = PP_OFF + 32 + 160 * 64 + (uint32_t)m * 328;
+                int sidx = shm[o] | shm[o + 1] << 8, nn = shm[o + 3], lo = i32(shm, o + 4), v = val(sidx);
+                if (!nn || v < lo || v - lo >= nn)
+                    continue;
+                named++;
+                if (strcmp(slot_text(sidx), (const char *)shm + o + 36 + 12 * (v - lo))) {
+                    printf("       %s = %d: text '%s', name '%s'\n", sl[sidx].sym, v, slot_text(sidx), (const char *)shm + o + 36 + 12 * (v - lo));
+                    wrong++;
+                }
+            }
+            CHECK(!wrong, "the engine slots' value texts follow the new engine (%d with names)", named);
+        }
         CHECK((int)port[sl[e1].port + 2] == mn1 && (int)port[sl[e1].port + 3] == mx1 && mx1 > mn1,
               "p_e1_min / _max follow (%d..%d)", (int)port[sl[e1].port + 2], (int)port[sl[e1].port + 3]);
         CHECK(changed >= 8, "the patch change moved %d values (read back)", changed);
