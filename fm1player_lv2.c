@@ -127,6 +127,13 @@ static void fp_bs_worker_reset(void)
     memset(fp_bs.hist, 0, sizeof fp_bs.hist);
     fp_bs.sum_us = fp_bs.sum_cpu_us = 0;
     memset(fp_bs.part_us, 0, sizeof fp_bs.part_us);
+    fp_bs.np = 0;
+    memset(fp_bs.phist_cpu, 0, sizeof fp_bs.phist_cpu);
+    memset(fp_bs.phist_core, 0, sizeof fp_bs.phist_core);
+    fp_bs.pmax_cpu_us = fp_bs.pmax_core_us = 0;
+    memset(fp_bs.pmax_part_us, 0, sizeof fp_bs.pmax_part_us);
+    fp_bs.pmax_nms = fp_bs.pmax_nframe = 0;
+    fp_bs.pcur_valid = 0;
     fp_bs.max_us = fp_bs.max_cpu_us = 0;
     memset(fp_bs.max_part_us, 0, sizeof fp_bs.max_part_us);
     fp_bs.max_ms = 0;
@@ -136,7 +143,40 @@ static void fp_bs_worker_reset(void)
     fp_bs.behind = fp_bs.max_behind = fp_bs.over = fp_bs.max_over = 0;
     fp_bs.max_wake_late_us = 0;
 }
-static double fp_bs_part[4];                             /* this ms: tick, frame or idle, audio, publish */
+static double fp_bs_part[5];                             /* this ms: tick, frame, idle, audio, publish */
+/* the device ms `ms` (its CPU time and parts) into its host period; a period is counted when the next one begins */
+static void fp_bs_period(uint32_t ms, double cpu, int frame)
+{
+    uint64_t g = (uint64_t)((double)ms * 1000.0 / fp_bs.period_us);
+    int k;
+    if (fp_bs.pcur_valid && g != fp_bs.pcur) {
+        double core = fp_bs.pcur_part[0] + fp_bs.pcur_part[1] + fp_bs.pcur_part[2] + fp_bs.pcur_part[3];
+        uint32_t bc = (uint32_t)(fp_bs.pcur_cpu / BURST_BIN_US), bk = (uint32_t)(core / BURST_BIN_US);
+        fp_bs.phist_cpu[bc < BURST_NBIN ? bc : BURST_NBIN - 1u]++;
+        fp_bs.phist_core[bk < BURST_NBIN ? bk : BURST_NBIN - 1u]++;
+        fp_bs.np++;
+        if (fp_bs.pcur_cpu > fp_bs.pmax_cpu_us)
+            fp_bs.pmax_cpu_us = fp_bs.pcur_cpu;
+        if (core > fp_bs.pmax_core_us) {
+            fp_bs.pmax_core_us = core;
+            memcpy(fp_bs.pmax_part_us, fp_bs.pcur_part, sizeof fp_bs.pcur_part);
+            fp_bs.pmax_nms = fp_bs.pcur_nms;
+            fp_bs.pmax_nframe = fp_bs.pcur_nframe;
+        }
+    }
+    if (!fp_bs.pcur_valid || g != fp_bs.pcur) {
+        fp_bs.pcur = g;
+        fp_bs.pcur_valid = 1;
+        fp_bs.pcur_cpu = 0;
+        memset(fp_bs.pcur_part, 0, sizeof fp_bs.pcur_part);
+        fp_bs.pcur_nms = fp_bs.pcur_nframe = 0;
+    }
+    fp_bs.pcur_cpu += cpu;
+    for (k = 0; k < 5; k++)
+        fp_bs.pcur_part[k] += fp_bs_part[k];
+    fp_bs.pcur_nms++;
+    fp_bs.pcur_nframe += (uint32_t)frame;
+}
 static int fp_bs_frame;
 #define BS_PART(i, t0) (fp_bs_part[i] += BS_NOW() - (t0))
 #else
@@ -712,7 +752,7 @@ static void fp_run_ms(fp_dev_t *d)                       /* engine/device.cpp De
     } else {
         c->idle();
     }
-    BS_PART(1, bt);
+    BS_PART(frame ? 1 : 2, bt);
 #ifdef FM1_BURST_STATS
     fp_bs_frame = frame;
 #endif
@@ -729,7 +769,7 @@ static void fp_run_ms(fp_dev_t *d)                       /* engine/device.cpp De
         }
         d->frames_done += FM1P_BLOCK;
     }
-    BS_PART(2, bt);
+    BS_PART(3, bt);
 }
 
 static void *fp_worker(void *arg)
@@ -814,7 +854,7 @@ static void *fp_worker(void *arg)
                 last_pub = d.ms;
                 fp_panel_fill(&d, &pb);
                 fp_publish(d.c, &pb, d.ms, 0);
-                BS_PART(3, bt);
+                BS_PART(4, bt);
             }
             if (d.ms - last_chk >= 2000u) {              /* sounds / settings the firmware saved: keep them */
                 last_chk = d.ms;
@@ -834,14 +874,15 @@ static void *fp_worker(void *arg)
                 fp_bs.n_frame += (uint64_t)fp_bs_frame;
                 fp_bs.sum_us += w;
                 fp_bs.sum_cpu_us += cpu;
-                for (k = 0; k < 4; k++)
+                for (k = 0; k < 5; k++)
                     fp_bs.part_us[k] += fp_bs_part[k];
-                if (fp_bs_frame && fp_bs_part[1] > fp_bs.max_frame_part_us)
+                if (fp_bs_part[1] > fp_bs.max_frame_part_us)
                     fp_bs.max_frame_part_us = fp_bs_part[1];
-                if (!fp_bs_frame && fp_bs_part[1] > fp_bs.max_idle_part_us)
-                    fp_bs.max_idle_part_us = fp_bs_part[1];
-                if (fp_bs_part[3] > fp_bs.max_publish_us)
-                    fp_bs.max_publish_us = fp_bs_part[3];
+                if (fp_bs_part[2] > fp_bs.max_idle_part_us)
+                    fp_bs.max_idle_part_us = fp_bs_part[2];
+                if (fp_bs_part[4] > fp_bs.max_publish_us)
+                    fp_bs.max_publish_us = fp_bs_part[4];
+                fp_bs_period(d.ms - 1u, cpu, fp_bs_frame);
                 if (w > fp_bs.max_us) {
                     fp_bs.max_us = w;
                     fp_bs.max_cpu_us = cpu;
@@ -1220,6 +1261,8 @@ static LV2_Handle fp_instantiate(const LV2_Descriptor *d, double rate, const cha
             fp_ar_target = (uint32_t)atoi(e);
         memset(&fp_bs, 0, sizeof fp_bs);
         fp_bs.ar_target = fp_ar_target;
+        e = getenv("FM1_BURST_PERIOD_US");
+        fp_bs.period_us = e && atof(e) >= 100.0 ? atof(e) : 256.0 * 1e6 / 48000.0;
         fp_bs.min_fill = fp_bs.min_fill_primed = ~0u;
     }
 #endif

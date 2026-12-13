@@ -14,7 +14,8 @@
  *   knobs    the knob ports turned (K1..K4, now and then Select and Algorithm): the screen redraws; notes beside
  *   seq      Clock = Transport at 120 BPM (time:Position, as jalv sends it); the second half with PLAY pressed
  *   ./core_burst ../fm1player-burst.so <core id> [-p 256] [-r 48000] [-t 60] [-b 10] [-f 83] [-P boot,idle,...]
- * Prints one line per phase (key=value). $FM1_CORES: the cores folder; $FM1_DATA: the flash folder (a copy: the
+ * Prints one line per phase (key=value), with the device ms of each host period summed (pcpu: their thread CPU time;
+ * pcore: tick + frame + idle + audio, wall): what running the core inline in run() would cost. $FM1_CORES: the cores folder; $FM1_DATA: the flash folder (a copy: the
  * firmwares' flash is written); $FM1_AR_TARGET: the ring's target in frames (44.1 kHz) instead of 1536.
  * Not part of make test (it needs the built cores and a minute per phase). */
 #define _GNU_SOURCE
@@ -307,19 +308,20 @@ static void load_line(const snap_t *a, char *out, size_t n)
         o += (size_t)snprintf(out + o, n - o, " cpu_%s=%.1f%%", gname[k], secs > 0 ? 100.0 * g[k] / hz / secs : 0.0);
 }
 
-static double pct(const fm1burst_t *b, double q)
+static double pcth(const uint32_t *hist, uint64_t n, double q)
 {
-    uint64_t want = (uint64_t)ceil(q * (double)b->n), c = 0;
+    uint64_t want = (uint64_t)ceil(q * (double)n), c = 0;
     uint32_t i;
-    if (!b->n)
+    if (!n)
         return 0;
     for (i = 0; i < BURST_NBIN; i++) {
-        c += b->hist[i];
+        c += hist[i];
         if (c >= want)
             return (i + 1u) * (double)BURST_BIN_US / 1000.0;   /* the bin's upper edge, ms */
     }
     return BURST_NBIN * (double)BURST_BIN_US / 1000.0;
 }
+static double pct(const fm1burst_t *b, double q) { return pcth(b->hist, b->n, q); }
 
 static const char *core;
 static snap_t s0;
@@ -349,7 +351,9 @@ static void phase_end(const char *name)
     mf = b.min_fill == ~0u ? 0 : b.min_fill;
     mfp = b.min_fill_primed == ~0u ? 0 : b.min_fill_primed;
     printf("core=%s phase=%s secs=%.1f dev_ms=%d n=%llu n_frame=%llu p50=%.2f p99=%.2f p999=%.2f max=%.3f max_cpu=%.3f "
-           "max_at=%u max_frame=%d max_parts=%.3f/%.3f/%.3f/%.3f mean=%.3f mean_cpu=%.3f mean_parts=%.3f/%.3f/%.3f/%.3f "
+           "max_at=%u max_frame=%d max_parts=%.3f/%.3f/%.3f/%.3f/%.3f mean=%.3f mean_cpu=%.3f mean_parts=%.4f/%.4f/%.4f/%.4f/%.4f "
+           "per_ms=%.3f np=%llu pcpu_p50=%.2f pcpu_p99=%.2f pcpu_p999=%.2f pcpu_max=%.3f pcore_p50=%.2f pcore_p99=%.2f "
+           "pcore_p999=%.2f pcore_max=%.3f pmax_parts=%.3f/%.3f/%.3f/%.3f/%.3f pmax_nms=%u pmax_nframe=%u "
            "max_frame_part=%.3f max_idle_part=%.3f max_publish=%.3f "
            "max_debt=%.3f behind_run=%u over_run=%u wake_late_max=%.3f open_ms=%.1f boots=%u "
            "ar_target=%u min_fill=%u min_fill_ms=%.2f min_fill_primed=%u min_fill_primed_ms=%.2f drawdown=%u drawdown_ms=%.2f "
@@ -357,9 +361,16 @@ static void phase_end(const char *name)
            core, name, secs, fpdbg(1) - ms0, (unsigned long long)b.n, (unsigned long long)b.n_frame,
            pct(&b, 0.5), pct(&b, 0.99), pct(&b, 0.999), b.max_us / 1000.0, b.max_cpu_us / 1000.0, b.max_ms, b.max_frame,
            b.max_part_us[0] / 1000.0, b.max_part_us[1] / 1000.0, b.max_part_us[2] / 1000.0, b.max_part_us[3] / 1000.0,
+           b.max_part_us[4] / 1000.0,
            b.n ? b.sum_us / (double)b.n / 1000.0 : 0, b.n ? b.sum_cpu_us / (double)b.n / 1000.0 : 0,
            b.n ? b.part_us[0] / (double)b.n / 1000.0 : 0, b.n ? b.part_us[1] / (double)b.n / 1000.0 : 0,
            b.n ? b.part_us[2] / (double)b.n / 1000.0 : 0, b.n ? b.part_us[3] / (double)b.n / 1000.0 : 0,
+           b.n ? b.part_us[4] / (double)b.n / 1000.0 : 0,
+           b.period_us / 1000.0, (unsigned long long)b.np, pcth(b.phist_cpu, b.np, 0.5), pcth(b.phist_cpu, b.np, 0.99),
+           pcth(b.phist_cpu, b.np, 0.999), b.pmax_cpu_us / 1000.0, pcth(b.phist_core, b.np, 0.5),
+           pcth(b.phist_core, b.np, 0.99), pcth(b.phist_core, b.np, 0.999), b.pmax_core_us / 1000.0,
+           b.pmax_part_us[0] / 1000.0, b.pmax_part_us[1] / 1000.0, b.pmax_part_us[2] / 1000.0, b.pmax_part_us[3] / 1000.0,
+           b.pmax_part_us[4] / 1000.0, b.pmax_nms, b.pmax_nframe,
            b.max_frame_part_us / 1000.0, b.max_idle_part_us / 1000.0, b.max_publish_us / 1000.0,
            b.max_debt_us / 1000.0, b.max_behind, b.max_over, b.max_wake_late_us / 1000.0, b.open_us / 1000.0, b.boots,
            b.ar_target, mf, mf / 44.1, mfp, mfp / 44.1, b.ar_target > mfp ? b.ar_target - mfp : 0,
@@ -540,6 +551,11 @@ int main(int argc, char **argv)
         *slash = 0;
     else
         snprintf(bundle, sizeof bundle, ".");
+    {
+        char pu[32];
+        snprintf(pu, sizeof pu, "%.3f", period_n * 1e6 / rate);
+        setenv("FM1_BURST_PERIOD_US", pu, 1);                /* (the plugin's per-period stats: this host's period) */
+    }
     h = d->instantiate(d, rate, bundle, feats);
     if (!h)
         return 1;

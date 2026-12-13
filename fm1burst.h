@@ -26,8 +26,8 @@ typedef struct {
     uint64_t n_frame;                                    /* of them with a UI frame() */
     uint32_t hist[BURST_NBIN];
     double sum_us, sum_cpu_us;
-    double part_us[4];                                   /* sums: tick, frame or idle, audio blocks, publish */
-    double max_us, max_cpu_us, max_part_us[4];           /* the worst ms, its CPU time and its parts */
+    double part_us[5];                                   /* sums: tick, frame, idle, audio blocks, publish */
+    double max_us, max_cpu_us, max_part_us[5];           /* the worst ms, its CPU time and its parts */
     uint32_t max_ms;                                     /* its device ms */
     int max_frame;                                       /* it had a frame() */
     double max_frame_part_us, max_idle_part_us, max_publish_us;   /* each part's own worst */
@@ -37,6 +37,18 @@ typedef struct {
     double max_wake_late_us;                             /* the worker's 1 ms sleep: the latest wake-up after its target */
     double open_us;                                      /* the last power-on (close + open + init) */
     uint32_t boots;
+    /* the device ms that fall into one host period (FM1_BURST_PERIOD_US, default 256 frames at 48 kHz): what the core
+     * would cost run() if it ran there, inline. Device ms k belongs to period floor(k * 1000 / period_us). */
+    double period_us;
+    uint64_t np;                                         /* periods counted */
+    uint32_t phist_cpu[BURST_NBIN];                      /* the period's thread CPU time */
+    uint32_t phist_core[BURST_NBIN];                     /* the period's tick + frame + idle + audio (wall; no publish) */
+    double pmax_cpu_us, pmax_core_us, pmax_part_us[5];   /* the worst period (by core time) and its parts */
+    uint32_t pmax_nms, pmax_nframe;                      /* its device ms, of them with a frame() */
+    double pcur_cpu, pcur_part[5];                       /* (the period being summed) */
+    uint32_t pcur_nms, pcur_nframe;
+    uint64_t pcur;
+    int pcur_valid;
     /* run() (the audio thread) */
     uint32_t min_fill;                                   /* the lowest fill run() left (frames at 44.1 kHz), ~0u: none yet */
     uint32_t min_fill_primed;                            /* the same, counted only while primed */
