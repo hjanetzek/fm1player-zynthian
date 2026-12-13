@@ -15,6 +15,7 @@
 # The sources: FM1VST and each firmware at the commits pinned in firmware-sources.txt (tools/fetch_sources.sh).
 # FM1VST_SRC=/path uses an existing FM1VST checkout instead of cloning one next to this script.
 # FM1_NO_FETCH=1: no git: the trees are already in place (firmware-sources.txt's paths), e.g. from source archives.
+# CPPFLAGS, CFLAGS, CXXFLAGS, LDFLAGS: added to cmake's (distribution hardening)
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=${FM1VST_SRC:-$HERE/fm1vst-src}
@@ -100,7 +101,8 @@ for a in $PINNED; do
     COMMITS="$COMMITS -DFM1_COMMIT_$a=$(awk -v c="$a" '$1 == c { print $4; exit }' "$HERE/firmware-sources.txt")"
 done
 cmake -S "$BLD" -B "$BLD/b" -DCMAKE_BUILD_TYPE=Release -DCR_PYTHON="$(command -v python3)" $COMMITS \
-      "-DCORES=${CMAKES#;}" "-DCMAKE_C_FLAGS=-I$BLD/shim" "-DCMAKE_CXX_FLAGS=-I$BLD/shim" \
+      "-DCORES=${CMAKES#;}" "-DCMAKE_C_FLAGS=${CPPFLAGS:-} ${CFLAGS:-} -I$BLD/shim" \
+      "-DCMAKE_CXX_FLAGS=${CPPFLAGS:-} ${CXXFLAGS:-} -I$BLD/shim" \
       "-DCMAKE_SHARED_LINKER_FLAGS=${LDFLAGS:-} $UCTX" "-DCMAKE_MODULE_LINKER_FLAGS=${LDFLAGS:-} $UCTX"
 TARGETS=""
 for a in "$@"; do id=${a%%=*}; TARGETS="$TARGETS ${id}_core"; done

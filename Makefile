@@ -8,14 +8,14 @@
 #                             e.g. a packager's, is copied instead)
 #   make test                 a host harness: loads the .so and one core from ./cores, plays it, checks audio + screen;
 #                             with a mock core: the knob ports, the panel's key / hold ports and the shm panel block
-# LV2_INC: the directory that holds lv2/ (Debian trixie: apt install lv2-dev)
+# LV2_INC: the directory that holds lv2/ (Debian trixie: apt install lv2-dev); CPPFLAGS, CFLAGS, LDFLAGS: as usual
 CC      ?= cc
 LV2_INC ?= /usr/include
 CFLAGS  ?= -O2
 CFLAGS  += -fPIC -fvisibility=hidden -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -I. -I$(LV2_INC)
 
 fm1player.so: fm1player_lv2.c fm1core.h fm1player.map
-	$(CC) $(CFLAGS) -shared -Wl,--version-script=fm1player.map -o $@ fm1player_lv2.c -ldl -lm -lpthread
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -shared -Wl,--version-script=fm1player.map -o $@ fm1player_lv2.c -ldl -lm -lpthread
 
 bundle: fm1player.so manifest.ttl gen_ttl.py VERSION firmware-sources.txt
 	rm -rf build/fm1player.lv2 && mkdir -p build/fm1player.lv2/cores

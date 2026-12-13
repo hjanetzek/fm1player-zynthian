@@ -10,6 +10,7 @@
 #   sh build_extra_cores.sh zen1 vector37   only those
 # Needs: git build-essential python3 python3-pil python3-fonttools   (apt install ...)
 # FM1_NO_FETCH=1: no git: the trees are already in extra-src/ (firmware-sources.txt's paths), e.g. from source archives.
+# CPPFLAGS, CFLAGS, LDFLAGS: added to the compiles and links (CC: the compiler)
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$HERE/extra-src
@@ -17,6 +18,7 @@ OUT=$HERE/cores
 mkdir -p "$SRC" "$OUT"
 [ $# -gt 0 ] || set -- echofield mutabledreams vector37 zen1
 
+CC=${CC:-cc}
 # fetch CORE: its pinned trees (tools/fetch_sources.sh); sets COMMIT (the firmware's pinned commit) and SHORT
 fetch() {
     sh "$HERE/tools/fetch_sources.sh" "$1"
@@ -51,17 +53,17 @@ for c in "$@"; do
         V=$SRC/vector37; mkdir -p "$V/build/gen"
         python3 "$V/tools/gen_tables.py" "$V/build/gen/mk_tables.h" >/dev/null
         python3 "$V/tools/gen_font.py" "$V/build/gen/felucca_font.h" >/dev/null
-        cc -shared -fPIC -O2 -std=gnu11 -w -fvisibility=hidden -DV37_VERSION="\"$SHORT\"" \
+        $CC -shared -fPIC -O2 ${CPPFLAGS:-} ${CFLAGS:-} -std=gnu11 -w -fvisibility=hidden -DV37_VERSION="\"$SHORT\"" \
             -DV37_URL='"https://github.com/genkigenki/Vector37"' -I"$V/build/gen" -I"$V/tests" -I"$V/firmware/src" -I"$HERE" \
-            -o "$OUT/vector37.fm1core" "$HERE/webcore/fm1v37_shim.c" -lm
+            ${LDFLAGS:-} -o "$OUT/vector37.fm1core" "$HERE/webcore/fm1v37_shim.c" -lm
         ;;
     zen1)
         fetch zen1
         Z=$SRC/zen1; mkdir -p "$Z/build/gen"
         python3 "$Z/tools/gen_font.py" "$Z/build/gen/felucca_font.h" >/dev/null
-        cc -shared -fPIC -O2 -ffp-contract=off -std=gnu99 -w -fvisibility=hidden -DOM_HOST -DFM_HOST -DZEN1_VERSION='"1.2"' \
+        $CC -shared -fPIC -O2 ${CPPFLAGS:-} ${CFLAGS:-} -ffp-contract=off -std=gnu99 -w -fvisibility=hidden -DOM_HOST -DFM_HOST -DZEN1_VERSION='"1.2"' \
             -DZEN1_URL='"https://github.com/aceyprime/zen-1"' -I"$Z" -I"$Z/firmware/src" -I"$Z/firmware/src/dsp" \
-            -I"$Z/build/gen" -I"$HERE" -o "$OUT/zen1.fm1core" "$HERE/zen1core/zen1_core.c" "$Z/firmware/src/dsp/fumi.c" -lm
+            -I"$Z/build/gen" -I"$HERE" ${LDFLAGS:-} -o "$OUT/zen1.fm1core" "$HERE/zen1core/zen1_core.c" "$Z/firmware/src/dsp/fumi.c" -lm
         ;;
     *) echo "unknown core $c"; exit 1 ;;
     esac

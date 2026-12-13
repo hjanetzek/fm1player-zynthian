@@ -5,7 +5,7 @@
 # tools/build.py --web "emcc", Mutable Dreams' tools/build_local.py web WASI_SDK/bin/clang[++]): object compiles go to the
 # machine's compiler; the final link (-o app.wasm) becomes a shared module <id>.fm1core with the core shim
 # (build_webcore.py).
-import os, subprocess, sys
+import os, shlex, subprocess, sys
 cxx_mode = os.path.basename(sys.argv[0]) in ("clang++", "emcc++", "em++")
 cc = os.environ.get("CXX", "c++") if cxx_mode else os.environ.get("CC", "cc")
 a = sys.argv[1:]
@@ -25,5 +25,6 @@ shim_o = a[o + 1] + ".shim.o"                    # the shim is C: compiled by th
 rc = subprocess.call([os.environ.get("CC", "cc"), "-c", "-O2", "-fPIC", "-fvisibility=hidden", "-I" + os.environ["FM1WEB_API"], os.environ["FM1WEB_SHIM"], "-o", shim_o] + defs)
 if rc:
     sys.exit(rc)
-cmd = [cc, "-shared", "-fPIC", "-fvisibility=hidden"] + a + [shim_o, "-lm", "-lpthread"]
+# (LDFLAGS: the distribution's link flags, e.g. RELRO)
+cmd = [cc, "-shared", "-fPIC", "-fvisibility=hidden"] + shlex.split(os.environ.get("LDFLAGS", "")) + a + [shim_o, "-lm", "-lpthread"]
 sys.exit(subprocess.call(cmd))
