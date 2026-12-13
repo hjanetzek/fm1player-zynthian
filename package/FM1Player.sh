@@ -1,6 +1,6 @@
 #!/bin/bash
 # zynthian package script for the FM1Player LV2 plugin (zynthian-packages: Plugins/FM1Player).
-# Installs the bundle built by the plugin's GitHub CI (x86_64 or arm64), with its nine firmware cores: the release
+# Installs the bundle built by the plugin's GitHub CI (x86_64 or arm64), with its firmware cores: the release
 # VERSION, or the latest build when there is no release tag yet. A release is set with tools/package_pr.py
 # (VERSION here, "version" in info.yml).
 #
