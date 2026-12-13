@@ -39,13 +39,45 @@ ZEN-1, Vector37, Echofield and Mutable Dreams (ChoralRoot: with HOME) and halts 
 resets everything. Through HOLD, OCT- and OCT+ are never held together, and a latched SAVE on ZEN-1 is let go of
 after 2.5 s. With your fingers on the panel you can still do both on purpose.</p>
 
+<h2>Clock</h2>
+<p>The <b>Clock</b> control (on zynthian's controller pages) chooses the MIDI clock the firmware gets:</p>
+<ul>
+<li><b>Transport</b> (default): made from zynthian's transport (zynseq's tempo and play / stop): 24 pulses a quarter
+note, Start, Stop, Continue and Song Position, as a computer sends them to the unit over USB. The pulses keep going at
+the tempo while the transport is stopped, so a firmware knows the tempo before you press play. Clock messages coming in
+on MIDI are ignored.</li>
+<li><b>MIDI in</b>: the clock, start, stop, continue and song position that come in on the chain's MIDI input go to the
+firmware.</li>
+<li><b>Off</b>: no clock; the firmware runs on its own tempo.</li>
+</ul>
+<p>Not every firmware follows a clock, and some need a setting:</p>
+<table border="1" cellpadding="3">
+<tr><th>Firmware</th><th>What follows the clock</th><th>Setting</th></tr>
+<tr><td>Felucca</td><td>tempo, sequencer and song, arp (while playing), synced delay; start / stop / continue</td>
+<td>CLK = USB: the plugin sets it (Off sets INT)</td></tr>
+<tr><td>FMini</td><td>as Felucca</td><td>the plugin sets it (the unit has no menu row for it)</td></tr>
+<tr><td>Echofield</td><td>tempo: the PULSE steps snap to the beat, the delay to note values; play / stop</td>
+<td>none: it always follows</td></tr>
+<tr><td>Mutable Dreams</td><td>sequencer steps, start / stop / continue (pulses only while playing)</td>
+<td>by hand after each power-on: GLO &gt; MIDI &gt; CLOCK = USB. While it is not INTERNAL the firmware refuses SAVE and
+bank loads.</td></tr>
+<tr><td>CoralFlower</td><td>beat, arp, synced delay; start / continue restart the beat (the pattern sequencer is not
+started or stopped by the clock)</td><td>by hand, once: GLO &gt; MIDI &gt; CLOCK = In (it is kept)</td></tr>
+<tr><td>ChoralRoot</td><td>tempo only (no beat lock); start / stop / continue play and stop the looper</td>
+<td>by hand, once: Options &gt; MIDI Clock = In (default Out; it is kept)</td></tr>
+<tr><td>GR!MM, Vector37</td><td>nothing: they keep their own tempo</td><td>-</td></tr>
+<tr><td>ZEN-1</td><td>nothing (no tempo)</td><td>-</td></tr>
+</table>
+<p>None of them uses Song Position: after a jump in the song they play on from where they were. Stop and start from
+the beginning lines them up again.</p>
+
 <h2>Tips</h2>
 <ul>
 <li>Sounds and settings saved by a firmware are kept in its own memory file, one per firmware
 (<code>~/.fm1player/&lt;firmware&gt;/flash.bin</code>). They are not part of zynthian snapshots: a snapshot recalls
 the bank and preset (the firmware and its patch) and the controls.</li>
 <li>zynthian's own controller pages (<b>Z</b>) have Level, Notes as keys, Select, Algorithm, Knob 1..4 and the 14
-buttons as taps (a 0 -> 1 change presses for 60 ms), for MIDI learn.</li>
+buttons as taps (a 0 -> 1 change presses for 60 ms), for MIDI learn, and Clock (above).</li>
 <li>One FM1Player per chain: several chains can each run their own firmware.</li>
 <li>Some screens are black for a while (ChoralRoot's chord view with nothing held).</li>
 <li>The firmware's MIDI output is not available.</li>

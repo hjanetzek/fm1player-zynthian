@@ -110,7 +110,7 @@ fetch each pinned commit (`tools/fetch_sources.sh`) unless the tree is already a
 The firmware and its patch are a **bank** and a **preset** (one bank per firmware; LV2 state, so snapshots keep them).
 Changing the firmware saves the old core's flash and powers the new one on (a second or two of silence).
 
-The controls on Zynthian's pages: Level, Notes as keys, Select, Algorithm, Knob 1..4, and the 14 buttons (Btn FX .. OCT+).
+The controls on Zynthian's pages: Level, Notes as keys, Select, Algorithm, Knob 1..4, the 14 buttons (Btn FX .. OCT+) and Clock (below).
 
 - **Notes as keys**: off (default): MIDI goes to the firmware's own MIDI input, as on the unit over USB (its NOTES IN setting
   decides what notes do). On: notes 53..79 (F3..G5) press the panel's 27 keys with their velocity.
@@ -132,13 +132,50 @@ there for any controller mapping too:
 Several buttons and keys changed in the same audio period reach the firmware buttons first, so "a button held, then a key"
 keeps its order.
 
+**Timing**: notes, knobs and buttons reach the firmware a fixed 42.6 ms after the frame they came at, to 1 ms (the device
+clock's tick), on top of the host's period.
+
+### Clock
+
+The `clock` port (Clock: Off / Transport / MIDI in, default Transport; a selector on Zynthian's pages) chooses the MIDI clock
+the firmware gets through its USB-MIDI input:
+
+- **Transport**: made from the host's transport (`time:Position`; the `midi_in` port declares `atom:supports
+  time:Position`, and jalv sends it on every change of play state, position or tempo). 24 pulses a quarter note, each at
+  its frame (1 ms accurate). The pulses run on at the tempo while the transport stands. Start at the beginning: Start (FA)
+  and the first pulse. Start elsewhere: Song Position (F2) and Continue (FB) with the pulse of the next sixteenth. A jump
+  while playing: Stop (FC) first, then the same. Stop: FC. A firmware that powers on while the transport plays is told
+  where it is. Clock messages on the MIDI input are dropped.
+- **MIDI in**: the input's F8, FA, FB, FC and F2 go to the firmware (at their frames).
+- **Off**: no clock at all (and the input's are dropped, as before).
+
+Like the other ports it is saved in snapshots and user presets; the firmware banks and presets (LV2 state) do not change it.
+
+What each firmware does with it (from its sources; Felucca and FMini also checked by running them with the clock, see
+`test/core_clock.c`):
+
+| firmware | follows | setting |
+|---|---|---|
+| Felucca | tempo (overwrites its GLO tempo), sequencer / song, arp while playing, synced delay; FA restart, FB continue, FC pause; auto-stop after 500 ms without pulses | CLK = USB: **set by the plugin** (editor SysEx, in RAM as the GLO page; kept by its autosave). Clock Off sets INT. |
+| FMini | as Felucca (same clock code) | **set by the plugin** the same way (the unit has no menu row for CLK) |
+| Echofield | tempo (PULSE steps snap to the beat, the delay to note values; follows the pulses also while stopped), FA / FB play, FC stop | none: always follows |
+| Mutable Dreams | sequencer steps (one per 6 pulses, only while playing), FA rewind, FB continue, FC stop; stops after 2 s without pulses | **by hand after every power-on**: GLO > MIDI > CLOCK = USB (it boots INTERNAL). While not INTERNAL it refuses SAVE, bank loads and backups. |
+| CoralFlower | beat grid, arp, synced delay (pulse-locked); FA / FB restart the beat; the pattern sequencer is not started / stopped by the clock; the beat falls one pulse early (firmware) | **by hand once**: GLO > MIDI > CLOCK = In (persistent, default Off) |
+| ChoralRoot | tempo only (averaged, no phase lock); FA / FB / FC drive the looper | **by hand once**: Options > MIDI Clock = In (persistent, default Out) |
+| GR!MM, Vector37 | nothing (realtime messages ignored) | - |
+| ZEN-1 | nothing (no tempo) | - |
+
+None of the nine handles Song Position: after a jump in the song they continue from their own position; a start from the
+beginning lines them up again. The plugin sets no setting where it could only be reached by navigating the panel (Mutable
+Dreams) or not at all through MIDI (CoralFlower, ChoralRoot).
+
 ## Limits
 
 - One instance per process (cores keep their state in C globals). Zynthian runs each chain's plugin in its own process, so
   several chains work, each with its own firmware.
 - Zynthian's controllers are the fixed ports above; FM1VST's per-firmware parameter maps (named, absolute values) are not exposed.
 - A firmware may legitimately show an empty screen (ChoralRoot's chord view with nothing held is black).
-- The audio ring keeps about 35 ms ahead, on top of the host's period.
+- The audio ring keeps about 35 ms ahead; events reach the firmware a fixed 42.6 ms late (not reported as plugin latency).
 - The firmware's MIDI output (what the unit sends to a computer) is not forwarded.
 - Echofield and Mutable Dreams run their fm1-base browser emulator natively, Vector37 its FM-1 panel simulation (its author
   calls the FM-1 mode experimental) and ZEN-1 its firmware app behind a small platform layer. For Echofield and Mutable

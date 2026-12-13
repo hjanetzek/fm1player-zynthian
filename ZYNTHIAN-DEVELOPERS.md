@@ -40,6 +40,15 @@ in each release, `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
   The firmware and patch are LV2 state (banks / presets), not ports. The device panel's ports, `pprops:notOnGUI`: `presets`
   (relative), `hold_*` (14 momentary buttons), `key_00` .. `key_26` (0 up, 1..127 held with that velocity).
 - Each firmware's flash image is kept in `~/.fm1player/<id>/flash.bin`.
+- Events are timestamped: everything `run()` queues (MIDI, port changes, clock) carries the device sample it is due at
+  (`fp_ar` at frame 0 + the frame offset at 44.1 kHz + a fixed 42.6 ms), and the worker applies it before that device ms.
+  So the latency is fixed and the jitter at most 1 ms (before: a period plus the worker's bursts).
+- `clock` (Off / Transport / MIDI in, default Transport) is an enumerated control port. Transport makes 24-ppqn MIDI clock
+  plus FA / FB / FC / F2 from `time:Position`, which jalv writes into every atom input on each transport change (the
+  `midi_in` port also declares `atom:supports time:Position` for other hosts); the plugin extrapolates between them. So
+  chains follow zynseq's tempo and play state without any zynthian change (zynmidirouter drops F8, and `zynseq:clock` is
+  only routed to MIDI outputs). For Felucca and FMini the plugin sets their CLK = USB through their editor SysEx. Which
+  firmware follows what, and what the user sets by hand: README.md, "Clock".
 
 ## Licensing, for an image
 
@@ -75,6 +84,9 @@ LICENSES/). Trademarks (FM-1, Felucca, Mutable Instruments, DX7) are their owner
   firmwares; reported working by the author.
 - On x86-64 Linux: the host harness (all nine cores in one clean build: screen, audio, live firmware switching, no NaNs, few
   underruns) and a probe of each core.
+- Clock and event timing: `test/test_clock.c` (mock core, in `make test`); `test/core_clock.c` runs a real core with the
+  plugin's clock packets (Felucca and FMini follow 120 -> 150 BPM; Echofield locks on). Not yet tried in a zynthian chain
+  with zynseq playing.
 - Not tested: CPU load limits of the heavier firmwares under a busy chain, other Zynthian versions than the author's, and a
   real FM-1. Vector37's FM-1 mode is described by its author as experimental.
 
