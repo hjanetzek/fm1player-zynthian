@@ -4,7 +4,7 @@ Licence: GNU General Public License, version 3 only (GPL-3.0-only); full text in
 
 What is in this package
   The plugin (fm1player_lv2.c, Makefile, gen_ttl.py, manifest.ttl, fm1player.map), the Zynthian widget
-  (widget/), the build scripts, the adapters (webcore/, zen1core/) and the tests are
+  (widget/), the build scripts and the tests are
   Ronald Summers and contributors, GPL-3.0-only.
   fm1core.h is the core interface header of FM1VST (https://github.com/Quixotic7/FM1VST, Quixotic7), GPL-3.0-only,
   copied unchanged.
@@ -20,12 +20,18 @@ LICENSING.md, LICENSES/). If you distribute a built core (a *.fm1core), or an im
 its complete corresponding source and these notices under its licence.
 
   Firmware       Source                                          Licence (as stated by the project)
-  choralroot     Quixotic7/FM1VST, cores/ChoralRootFM1           GPL-3.0-only (Felucca-based)
+  choralroot     Quixotic7/FM1VST, cores/ChoralRootFM1           GPL-3.0-only (Felucca-based). Its CZ-1 and PROPHET
+                                                                 engines compile in Casio's CZ-1 preset tones and
+                                                                 Sequential's Prophet-5 / 10 factory programs as sound
+                                                                 data; the rights stay with Casio and Sequential
+                                                                 (its LICENSING.md)
   coralflower    Quixotic7/FM1VST, cores/CoralFlower             GPL-3.0-only
   felucca        Quixotic7/FM1VST, cores/Felucca                 GPL-3.0-only; Leo Kuroshita (Hugelton Instruments)
   fmini          Quixotic7/FM1VST, cores/fmini-1                 GPL-3.0-only (Felucca-based)
   grimm          Quixotic7/FM1VST, cores/grimm                   GPL-3.0-only; with Apache-2.0 (msfa), MIT (DaisySP,
-                                                                 Rings) and CC0 parts; a modified Dinghy (zvenson)
+                                                                 Rings) and CC0 parts; a modified Dinghy (zvenson);
+                                                                 VOICE's choir wavetables from VocalSet (CC BY 4.0);
+                                                                 Terminus and Press Start 2P fonts (SIL OFL 1.1)
   frodhes        Quixotic7/FM1VST, cores/frodhes                 GPL-3.0-only; Leonardo Mirabal, on Dinghy (zvenson)
                                                                  and Felucca's platform; Inter Tight and Terminus
                                                                  fonts (SIL OFL 1.1)
@@ -51,17 +57,18 @@ its complete corresponding source and these notices under its licence.
                                                                  fonts. SLICE's BREAK and FUNK loops were generated
                                                                  with the YuE2 music model (assets/breaks/
                                                                  ATTRIBUTION.txt) and are part of Skiff, GPL-3.0-only
-  echofield      Philip-Bos/echofield-fm1                        MIT (app); MPL-2.0 (fm1-base, felucca-bsp);
-                                                                 SIL OFL 1.1 fonts
-  mightyarp      NickCulbertson/FM1-Mighty-Arp                   MPL-2.0 (Nick Culbertson, Moby Pixel); MPL-2.0
+  echofield      Quixotic7/FM1VST, cores/echofield-fm1           MIT (app); CC0 (its factory sounds); MPL-2.0
+                                                                 (fm1-base, felucca-bsp); SIL OFL 1.1 fonts
+  mightyarp      Quixotic7/FM1VST, cores/FM1-Mighty-Arp          MPL-2.0 (Nick Culbertson, Moby Pixel); MPL-2.0
                                                                  (fm1-base, felucca-bsp); SIL OFL 1.1 fonts
                                                                  (Barlow Semi Condensed, Terminus)
-  mutabledreams  kidbee85-beep/mutable-dreams                    GPL-3.0-only; with MIT (Mutable Instruments Plaits,
-                                                                 Rings, Elements; Emilie Gillet), MPL-2.0 (fm1-base,
-                                                                 felucca-bsp), SIL OFL 1.1 (Nunito)
-  vector37       genkigenki/Vector37                             GPL-3.0-only; Felucca platform (Leo Kuroshita);
+  mutabledreams  Quixotic7/FM1VST, cores/mutable-dreams          GPL-3.0-only; with MIT (Mutable Instruments Plaits,
+                                                                 Rings, Elements, stmlib; Emilie Gillet),
+                                                                 GPL-3.0-or-later (the Grids drum map), MPL-2.0
+                                                                 (fm1-base, felucca-bsp), SIL OFL 1.1 (Barlow, Nunito)
+  vector37       Quixotic7/FM1VST, cores/Vector37                GPL-3.0-only; Felucca platform (Leo Kuroshita);
                                                                  SIL OFL 1.1 (Terminus)
-  zen1           aceyprime/zen-1                                 GPL-3.0-only; Apache-2.0 (msfa), SIL OFL 1.1 fonts,
+  zen1           Quixotic7/FM1VST, cores/zen-1                   GPL-3.0-only; Apache-2.0 (msfa), SIL OFL 1.1 fonts,
                                                                  CC0 recordings, public-domain Moon image
   The firmware build recipes (CMake) come from FM1VST (GPL-3.0-only) and are patched on the user's machine, not copied here.
 

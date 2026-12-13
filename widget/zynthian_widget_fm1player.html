@@ -56,23 +56,28 @@ firmware.</li>
 <tr><th>Firmware</th><th>What follows the clock</th><th>Setting</th></tr>
 <tr><td>Felucca</td><td>tempo, sequencer and song, arp (while playing), synced delay; start / stop / continue</td>
 <td>CLK = USB: the plugin sets it (Off sets INT)</td></tr>
-<tr><td>FMini</td><td>as Felucca</td><td>the plugin sets it (the unit has no menu row for it)</td></tr>
-<tr><td>Echofield</td><td>tempo: the PULSE steps snap to the beat, the delay to note values; play / stop</td>
+<tr><td>FMini</td><td>as Felucca</td><td>by hand, once: GLO &gt; MIDI SETTINGS &gt; MIDI CLOCK = USB (it is kept)</td></tr>
+<tr><td>GHOULBOX, Mini-Tone</td><td>as Felucca</td><td>by hand: HOME, HOME again (MIXER), CLOCK page: CLK = USB (saved
+with the project)</td></tr>
+<tr><td>JIANT FM</td><td>as Felucca</td><td>by hand: GLO &gt; GLOBAL &gt; CLOCK = USB (saved with the project)</td></tr>
+<tr><td>Skiff</td><td>as Felucca, and song position</td><td>by hand, once: MENU &gt; MIDI &gt; CLOCK = USB (it is kept)</td></tr>
+<tr><td>Echofield</td><td>tempo: the PULSE steps lock to the beat, the delay to note values; play / stop</td>
 <td>none: it always follows</td></tr>
 <tr><td>Mutable Dreams</td><td>sequencer steps, start / stop / continue (pulses only while playing)</td>
-<td>by hand after each power-on: GLO &gt; MIDI &gt; CLOCK = USB. While it is not INTERNAL the firmware refuses SAVE and
-bank loads.</td></tr>
-<tr><td>CoralFlower</td><td>beat, arp, synced delay; start / continue restart the beat (the pattern sequencer is not
-started or stopped by the clock)</td><td>by hand, once: GLO &gt; MIDI &gt; CLOCK = In (it is kept)</td></tr>
-<tr><td>ChoralRoot</td><td>tempo only (no beat lock); start / stop / continue play and stop the looper</td>
-<td>by hand, once: Options &gt; MIDI Clock = In (default Out; it is kept)</td></tr>
-<tr><td>GR!MM, Vector37</td><td>nothing: they keep their own tempo</td><td>-</td></tr>
+<td>by hand after each power-on: GLO &gt; MIDI &gt; CLOCK = USB. While it is not INTERNAL the firmware refuses SAVE.</td></tr>
+<tr><td>CoralFlower</td><td>beat, arp, synced delay, pattern sequencer and drums; start / continue restart the beat (the
+sequencer is not started or stopped by the clock)</td><td>by hand, once: GLO &gt; MIDI &gt; CLOCK = In (it is kept)</td></tr>
+<tr><td>ChoralRoot</td><td>tempo (no beat lock) for arp and patterns; the looper locks to the clock; start / stop /
+continue play and stop the looper</td><td>by hand, once: Options &gt; MIDI Clock = In (default Out; it is kept)</td></tr>
+<tr><td>Frodhes</td><td>tempo (arp, synced effects, pattern recorder); start / stop the recorder</td>
+<td>MIDI page &gt; CLOCK = EXT (the default)</td></tr>
+<tr><td>Mighty Arp</td><td>each clock pulse is an arp step; without a clock the arp waits</td>
+<td>by hand: GLOBAL &gt; CLOCK = EXT (kept after SAVE)</td></tr>
+<tr><td>OberVave, GR!MM, Vector37</td><td>nothing here: they keep their own tempo</td><td>-</td></tr>
 <tr><td>ZEN-1</td><td>nothing (no tempo)</td><td>-</td></tr>
-<tr><td>Frodhes, GHOULBOX, JIANT FM, Mini-Tone, OberVave, Skiff, Mighty Arp</td><td>not checked yet (they have clock
-code)</td><td>not set by the plugin</td></tr>
 </table>
-<p>None of them uses Song Position: after a jump in the song they play on from where they were. Stop and start from
-the beginning lines them up again.</p>
+<p>Only Skiff uses Song Position: after a jump in the song the others play on from where they were. Stop and
+start from the beginning lines them up again.</p>
 
 <h2>Latency</h2>
 <p>The <b>Latency</b> control (on zynthian's controller pages) chooses who runs the firmware:</p>

@@ -6,7 +6,7 @@ Zynthian widget that shows the whole FM-1: the firmware's own 240 x 240 screen, 
 by touch. Pick the firmware with the banks (one per firmware) and the patch with the presets.
 
 Sixteen firmwares are supported (the table below; FM1VST has recipes for many more). The first nine have been tested on a
-Zynthian; the seven added last (Frodhes, GHOULBOX, JIANT FM, Mini-Tone, OberVave, Skiff, Mighty Arp) so far only with the
+Zynthian (at their versions before the FM1VST update of 2026-12-13); the seven added last (Frodhes, GHOULBOX, JIANT FM, Mini-Tone, OberVave, Skiff, Mighty Arp) so far only with the
 host tests.
 Licence: GPL-3.0-only (`fm1core.h` is FM1VST's, GPL-3.0-only). See LICENSE and NOTICE.
 For the Zynthian developers: ZYNTHIAN-DEVELOPERS.md.
@@ -24,10 +24,9 @@ them directly and drives the device clock the way FM1VST's engine does (`engine/
 | file | what |
 |---|---|
 | `fm1player_lv2.c` | the plugin: device clock on a worker thread, audio ring, MIDI / knob / button queue, screen to shared memory, per-core flash persistence, live firmware switching |
-| `fm1core.h` | FM1VST's core ABI (ABI 5 and 6 are loaded) |
+| `fm1core.h` | FM1VST's core ABI, its header as FM1VST has it (ABI 5 and 6 are loaded) |
 | `build.sh` | builds the firmwares you choose and the plugin bundle (runs the two scripts below, then `make bundle`) |
-| `build_cores.sh` | builds ChoralRoot, CoralFlower, Felucca, FMini, GR!MM, Frodhes, GHOULBOX, JIANT FM, Mini-Tone, OberVave and Skiff on Linux from FM1VST's recipes into `cores/` |
-| `build_extra_cores.sh`, `webcore/`, `zen1core/` | build Echofield, Mighty Arp, Mutable Dreams, Vector37 and ZEN-1 from their own repositories (small adapters over their emulators / firmware apps) |
+| `build_cores.sh` | builds all sixteen on Linux from FM1VST's recipes (`core-glue/*/core_*.cmake`) into `cores/` |
 | `gen_ttl.py`, `manifest.ttl`, `fm1player.map` | the LV2 bundle description (the .ttl lists the cores found in `cores/`) |
 | `widget/zynthian_widget_fm1player.py`, `widget/zynthian_widget_fm1player.html` | the Zynthian widget, a [uniwidgets](https://github.com/hjanetzek/zynwidgets) declaration (Tk and Qt UIs, uniwidgets' standalone runner): the device panel with the screen embedded; its help page. Declared in `manifest.ttl` (`zyngui:widget`) and copied into the bundle |
 | `widget/zynthian_widget_fm1player_tk.py` | the screen-only Tk widget, used where uniwidgets 0.2.0 (API 0.6) isn't installed |
@@ -55,11 +54,11 @@ Each keeps its own licence (NOTICE has the details and the third-party parts); a
 | Mini-Tone (`minitone`) | Stephane Schmitz | eldontyrellcorp/Mini-Tone (FM1VST recipe) | GPL-3.0-only |
 | OberVave (`obervave`) | zvenson | zvenson/obervave (FM1VST recipe) | GPL-3.0-only |
 | Skiff (`skiff`) | illuminus5 | illuminus5/skiff (FM1VST recipe) | GPL-3.0-only |
-| Echofield (`echofield`) | Philip Bos | Philip-Bos/echofield-fm1 (fm1-base app) | MIT; fm1-base MPL-2.0 |
-| Mighty Arp (`mightyarp`) | Nick Culbertson (Moby Pixel) | NickCulbertson/FM1-Mighty-Arp (fm1-base app) | MPL-2.0 |
-| Mutable Dreams (`mutabledreams`) | kidbee85-beep | kidbee85-beep/mutable-dreams (fm1-base app) | GPL-3.0-only |
-| Vector37 (`vector37`) | genkigenki | genkigenki/Vector37 (its panel simulation) | GPL-3.0-only |
-| ZEN-1 (`zen1`) | aceyprime | aceyprime/zen-1 (its firmware app) | GPL-3.0-only |
+| Echofield (`echofield`) | Philip Bos | Philip-Bos/echofield-fm1 (FM1VST recipe, fm1-base app) | MIT; fm1-base MPL-2.0 |
+| Mighty Arp (`mightyarp`) | Nick Culbertson (Moby Pixel) | NickCulbertson/FM1-Mighty-Arp (FM1VST recipe, fm1-base app) | MPL-2.0 |
+| Mutable Dreams (`mutabledreams`) | kidbee85-beep | kidbee85-beep/mutable-dreams (FM1VST recipe, fm1-base app) | GPL-3.0-only |
+| Vector37 (`vector37`) | genkigenki | genkigenki/Vector37 (FM1VST recipe) | GPL-3.0-only |
+| ZEN-1 (`zen1`) | aceyprime | aceyprime/zen-1 (FM1VST recipe) | GPL-3.0-only |
 
 The Felucca-based ones (FMini, GHOULBOX, JIANT FM, Mini-Tone, Skiff) and ChoralRoot build on Felucca by Leo Kuroshita;
 OberVave and Frodhes on Dinghy by zvenson. The repositories are on GitHub; the pinned commits are in
@@ -180,24 +179,29 @@ the firmware gets through its USB-MIDI input:
 
 Like the other ports it is saved in snapshots and user presets; the firmware banks and presets (LV2 state) do not change it.
 
-What each firmware does with it (from its sources; Felucca and FMini also checked by running them with the clock, see
-`test/core_clock.c`):
+What each firmware does with it (from its sources at the pinned commits; Felucca and FMini also checked by running them
+with the clock, see `test/core_clock.c`):
 
 | firmware | follows | setting |
 |---|---|---|
 | Felucca | tempo (overwrites its GLO tempo), sequencer / song, arp while playing, synced delay; FA restart, FB continue, FC pause; auto-stop after 500 ms without pulses | CLK = USB: **set by the plugin** (editor SysEx, in RAM as the GLO page; kept by its autosave). Clock Off sets INT. |
-| FMini | as Felucca (same clock code) | **set by the plugin** the same way (the unit has no menu row for CLK) |
-| Echofield | tempo (PULSE steps snap to the beat, the delay to note values; follows the pulses also while stopped), FA / FB play, FC stop | none: always follows |
-| Mutable Dreams | sequencer steps (one per 6 pulses, only while playing), FA rewind, FB continue, FC stop; stops after 2 s without pulses | **by hand after every power-on**: GLO > MIDI > CLOCK = USB (it boots INTERNAL). While not INTERNAL it refuses SAVE, bank loads and backups. |
-| CoralFlower | beat grid, arp, synced delay (pulse-locked); FA / FB restart the beat; the pattern sequencer is not started / stopped by the clock; the beat falls one pulse early (firmware) | **by hand once**: GLO > MIDI > CLOCK = In (persistent, default Off) |
-| ChoralRoot | tempo only (averaged, no phase lock); FA / FB / FC drive the looper | **by hand once**: Options > MIDI Clock = In (persistent, default Out) |
-| GR!MM, Vector37 | nothing (realtime messages ignored) | - |
+| FMini | as Felucca (same clock code) | **by hand once**: GLO > MIDI SETTINGS > MIDI CLOCK = USB (kept). Since FMini 2.6.0 this setting overrides CLK, so the plugin's SysEx no longer reaches it |
+| GHOULBOX, Mini-Tone | as Felucca (its clock code) | **by hand**: HOME, HOME again (MIXER), CLOCK page: CLK = USB (part of the project; kept by its autosave) |
+| JIANT FM | as Felucca | **by hand**: GLO > GLOBAL > CLOCK = USB (part of the project; kept by its autosave) |
+| Skiff | as Felucca, tempo averaged over 8 beats; also **Song Position** (F2: jumps there while playing) | **by hand once**: MENU > MIDI > CLOCK = USB (a unit setting, kept) |
+| Echofield | tempo; the PULSE steps lock to the beat grid each quarter, the delay snaps to note values (follows the pulses also while stopped); FA / FB play, FC stop | none: always follows |
+| Mutable Dreams | sequencer steps (one per 6 pulses, only while playing), FA rewind, FB continue, FC stop; stops after 2 s without pulses | **by hand after every power-on**: GLO > MIDI > CLOCK = USB (it boots INTERNAL). While not INTERNAL it refuses SAVE, user bank saves and backups. |
+| CoralFlower | beat grid, arp, synced delay, pattern sequencer and drum machine (pulse-locked); FA / FB restart the beat; FC and FA do not stop / start the sequencer; the beat falls one pulse early (firmware) | **by hand once**: GLO > MIDI > CLOCK = In (persistent, default Off) |
+| ChoralRoot | tempo (averaged, no phase lock) for the arp, patterns and delay; the looper locks to the pulses; FA / FB / FC drive the looper (FA also restarts arp and pattern) | **by hand once**: Options > MIDI Clock = In (persistent, default Out) |
+| Frodhes | tempo (arp grid, synced effects, the pattern recorder); FA / FB start the recorder, FC stops it | MIDI page > CLOCK = EXT (the default) |
+| Mighty Arp | each pulse is an arp step; FA from the top, FB on, FC hold; without pulses the arp waits | **by hand**: GLOBAL > CLOCK = EXT (kept after SAVE) |
+| OberVave, GR!MM | nothing in the plugin: the firmwares follow clock on the unit (OberVave SYNC AUTO, GR!MM 3.0 SYSTEM 2 > CLOCK), but FM1VST's native glue does not hand them the pulses (an FM1VST glue matter) | - |
+| Vector37 | nothing (realtime messages ignored) | - |
 | ZEN-1 | nothing (no tempo) | - |
-| Frodhes, GHOULBOX, JIANT FM, Mini-Tone, OberVave, Skiff, Mighty Arp | not checked yet. Their sources have clock code: Felucca's (GHOULBOX, JIANT FM, Mini-Tone, Skiff), their own (OberVave, Frodhes, Mighty Arp) | not set by the plugin (Felucca-based: probably CLK in GLO) |
 
-None of the nine handles Song Position: after a jump in the song they continue from their own position; a start from the
+Only Skiff handles Song Position: after a jump in the song the others continue from their own position; a start from the
 beginning lines them up again. The plugin sets no setting where it could only be reached by navigating the panel (Mutable
-Dreams) or not at all through MIDI (CoralFlower, ChoralRoot).
+Dreams, FMini and the Felucca forks) or not at all through MIDI (CoralFlower, ChoralRoot).
 
 ### Latency
 
@@ -226,6 +230,6 @@ newer firmwares are not measured yet.
 - Latency Safe: the audio ring keeps about 35 ms ahead; events reach the firmware a fixed 42.6 ms late (Low: 7.8 ms, see
   Latency). Not reported as plugin latency.
 - The firmware's MIDI output (what the unit sends to a computer) is not forwarded.
-- Echofield, Mighty Arp and Mutable Dreams run their fm1-base browser emulator natively, Vector37 its FM-1 panel simulation (its author
-  calls the FM-1 mode experimental) and ZEN-1 its firmware app behind a small platform layer. For these three a saved
-  item larger than 3840 bytes is not kept, and Mutable Dreams' Bluetooth is not available.
+- Every core is built from FM1VST's recipes and glue, as FM1VST's own plugin runs them (Vector37's author calls its FM-1
+  mode experimental). Mutable Dreams' Bluetooth is not available, nor are its extra output channels (one stereo pair).
+- OberVave and GR!MM 3.0 follow MIDI clock on the unit but not here: FM1VST's native glue does not pass them the pulses.
