@@ -18,6 +18,7 @@ playing.
 | `widget/zynthian_widget_fm1player.py`, `widget/zynthian_widget_fm1player.html` | the widget, a uniwidgets declaration (API 0.6: zynthian's Tk and Qt UIs; it falls back to `zynthian_widget_fm1player_tk.py`, the screen-only `zynthian_widget_base` subclass, without uniwidgets), and its help page, copied into the plugin bundle and declared in its `manifest.ttl` (`zyngui:widget`, apiVersion 1, `zyngui:help`). The bundle's own widget, so zynthian needs no tie-break between widgets |
 | `.github/`, `tools/`, `package/`, `VERSION` | CI build and releases (with the cores and their sources), the zynthian package (Plugins/FM1Player) |
 | `build.sh`, `build_cores.sh`, `build_extra_cores.sh`, `webcore/`, `zen1core/` | download the firmwares at pinned commits and build each as a `*.fm1core` module; the adapters are small C shims |
+| `firmware-sources.txt` | the pins (`core path repository commit` per source tree and submodule): what the build scripts fetch (`tools/fetch_sources.sh`), what `SOURCES.txt` lists; with `FM1_NO_FETCH=1` the scripts use trees already at those paths, no git (packagers: README, "For packagers") |
 | `fm1core.h` | FM1VST's core interface (ABI 5 / 6), unchanged |
 | `test/` | a host harness (loads the .so as an LV2 host would, plays and switches firmwares, checks audio and the published screen) and a widget test |
 
@@ -51,7 +52,7 @@ LICENSES/). Trademarks (FM-1, Felucca, Mutable Instruments, DX7) are their owner
 ## Suggestions for including it
 
 1. **Build at image time, pinned.** Build the plugin and the chosen cores when the image is made, from the commits in
-   `build_cores.sh` / `build_extra_cores.sh`, and decide which cores to include (`sh build.sh zen1 felucca ...`). A smaller
+   `firmware-sources.txt` (`FM1_NO_FETCH=1` builds from source archives placed at its paths, offline), and decide which cores to include (`sh build.sh zen1 felucca ...`). A smaller
    default set with the rest optional keeps the image and the licence notices small. Moving a pinned commit is a deliberate
    step: these firmwares change often. The core ABI is versioned, so a mismatch is detected at load.
 2. **Snapshots.** The biggest gap: a firmware's own sounds and settings live in `~/.fm1player/` and are not part of a Zynthian

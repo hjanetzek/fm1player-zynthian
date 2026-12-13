@@ -33,7 +33,8 @@ them directly and drives the device clock the way FM1VST's engine does (`engine/
 | `VERSION` | the plugin version (X.Y.Z; `lv2:minorVersion` / `lv2:microVersion` in the .ttl; release tags are `vX.Y.Z`) |
 | `test/harness.c`, `test/test_panel.c`, `test/test_knobs.c`, `test/test_widget.py`, `test/test_device_widget.py` | host tests (`make test`; `make test-widget` for the device panel widget, with uniwidgets) |
 | `.github/workflows/build.yml` | CI: builds the bundle with all the cores for x86_64 and arm64 (Debian trixie) and runs the host test on every push; publishes the `latest` prerelease (default branch) and `vX.Y.Z` releases |
-| `tools/firmware_sources.sh` | `SOURCES.txt` and the firmware source tarball of a release |
+| `firmware-sources.txt` | the pins: every firmware source tree (and its submodules) with its path, repository and commit |
+| `tools/fetch_sources.sh`, `tools/firmware_sources.sh` | download the pinned trees (the build scripts run it); `SOURCES.txt` (from the pins, `make bundle` writes it) and the firmware source tarball of a release |
 | `package/`, `tools/package_pr.py` | the zynthian package (catalog [zynthian-packages](https://github.com/zynthian/zynthian-packages), Plugins/FM1Player) and the tool that sets a release in it and sends it to the catalog |
 
 ## Install from webconf
@@ -87,6 +88,22 @@ change which firmware they load; one whose core is gone leaves the running firmw
 and earlier hold only the firmware's position in the alphabetical list, and are read that way.)
 
 Cores are looked for in `$FM1_CORES`, then `<bundle>/cores`, then `~/.fm1player/cores`.
+
+## For packagers
+
+The firmware sources are pinned in `firmware-sources.txt`, one git tree per line: `core path repository commit` (the
+firmware's own tree first, then its submodules; `fm1vst` is FM1VST, the recipes of the first five cores). To build without
+git or network, put each tree the cores you build need at its `path` (e.g. GitHub's archive of `repository` at `commit`,
+unpacked there or symlinked) and set `FM1_NO_FETCH=1`:
+
+    FM1_NO_FETCH=1 sh build.sh                 # or: FM1_NO_FETCH=1 sh build.sh zen1 grimm
+    make test                                  # the host harness
+    make test-widget                           # the device panel widget (pytest, uniwidgets >= 0.2.0, PySide6)
+
+Each core reports its commit from the pin file (no git data needed). `CC`, `CPPFLAGS`, `CFLAGS` and `LDFLAGS` are honoured by
+the plugin and the cores (distribution hardening). `make bundle` writes `SOURCES.txt` (the trees of the cores built, from the
+pin file) into the bundle; a `SOURCES.txt` in the top folder is copied instead. Without `FM1_NO_FETCH`, the build scripts
+fetch each pinned commit (`tools/fetch_sources.sh`) unless the tree is already at it.
 
 ## Playing it
 
