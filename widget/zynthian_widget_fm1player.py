@@ -13,7 +13,7 @@ from a MIDI keyboard (Notes as keys). The SCREEN / DEVICE button switches.
 
 PARAMS (a firmware's own URI, e.g. urn:fm1player:felucca, whose parameters are ports p_*): pages of
 sections, one section per port group (the device's pages: Envelope, LFO, Engine ..), the groups packed
-into pages of at most eight controls; the tabs (and up / down) pick the page, DEVICE or SCREEN go back.
+into pages of at most eight controls; the tabs (and up / down) pick the page, DEV or SCRN go back.
 Picking one of zynthian's own pages of those controllers shows their PARAMS page. The
 controllers follow the firmware (its panel, its patches); the engine-dependent slots (p_e1..p_e8) are
 labelled with the firmware's own names and value names from the params block in the shared memory.
