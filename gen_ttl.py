@@ -115,7 +115,9 @@ if ids != ["none"]:
     # The banks and presets are declared in manifest.ttl too (the LV2 preset convention): lilv 0.28 (Alpine / Nura) relates a
     # plugin to its presets only through the manifest, and zynthian found none when they were only in presets.ttl.
     for fi, fid in enumerate(ids):
-        man += "\n<urn:fm1player:bank:%s> a pset:Bank ; rdfs:label \"%s\" ; rdfs:seeAlso <presets.ttl> .\n" % (fid, NAMES.get(fid, fid))
+        # (lv2:appliesTo here too: zynthian finds a plugin's banks through it; without it, it shows the presets' bank URIs)
+        man += ("\n<urn:fm1player:bank:%s> a pset:Bank ; lv2:appliesTo <urn:fm1player:lv2> ; rdfs:label \"%s\" ;\n"
+                "    rdfs:seeAlso <presets.ttl> .\n" % (fid, NAMES.get(fid, fid)))
         for k in range(COUNT.get(fid, DEFAULT_COUNT)):
             man += "<urn:fm1player:preset:%s:%03d> a pset:Preset ; lv2:appliesTo <urn:fm1player:lv2> ; rdfs:seeAlso <presets.ttl> .\n" % (fid, k)
     open(os.path.join(outdir, "presets.ttl"), "w").write(ttl)
