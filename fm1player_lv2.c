@@ -237,6 +237,12 @@ static void fp_scan(const char *bundle)
 /* -------------------------------------------------------- shared-memory screen --- */
 #define SHM_MAGIC 0x31504D46u                            /* "FMP1" little endian */
 #define SHM_HDR 32u
+/* header word 6 (offset 24): a reader that shows the screen bumps it (any value change, at least every second). The
+ * screen is converted into the shm at the publish rate (16 ms) while it moved within the last FP_READER_MS, else at
+ * most once a second: nobody looks, and the RGB conversion is most of the publish's cost. A reader that can't write
+ * (another user: the file is 0644) still gets a frame a second. */
+#define SHM_READER_OFF 24u
+#define FP_READER_MS 2000u
 #define SHM_PIX (240u * 240u * 3u)
 /* The panel block (after the pixels; header word 5 bit 0 says it is there, so a reader of the pixels only keeps working):
  * the LEDs, what the firmware sees held, the knobs' turns, the firmware's labels. Written inside the same seq window as the
@@ -265,6 +271,7 @@ static void fp_scan(const char *bundle)
 #define SHM_PP_SIZE 16384u
 #define SHM_SIZE (SHM_PB_OFF + SHM_PB_SIZE + SHM_PP_SIZE)
 static uint8_t fpp_blk[SHM_PP_SIZE];                     /* the params block (fm1params.h): clock thread */
+static uint32_t fpp_gen;                                 /* moves with every change to fpp_blk */
 static int fpp_n;                                        /* the firmware parameters' slots (fm1params.h), 0: none */
 static uint8_t *fp_shm;
 static char fp_shm_path[256];
@@ -317,9 +324,10 @@ _Static_assert(sizeof(fp_panel_t) + 12u == 496u, "the panel block's layout");
 _Static_assert(offsetof(fp_panel_t, label_epoch) + 12u == 96u && offsetof(fp_panel_t, knob_caption) + 12u == 332u,
                "the panel block's layout");
 
-static void fp_publish_raw(const uint16_t *lcd, const fp_panel_t *pb, const uint8_t *pp)
+/* rows: the screen's rows to convert (1 each), NULL all of them; pp NULL: the params block stays as it is */
+static void fp_publish_raw(const uint16_t *lcd, const uint8_t *rows, const fp_panel_t *pb, const uint8_t *pp)
 {
-    uint32_t seq, i;
+    uint32_t seq, i, y;
     uint8_t *o;
     volatile uint32_t *sq;
     if (!fp_shm)
@@ -331,17 +339,23 @@ static void fp_publish_raw(const uint16_t *lcd, const fp_panel_t *pb, const uint
     memcpy(fp_shm + SHM_PB_OFF + 12u, pb, sizeof *pb);
     if (fpp_n && pp)
         memcpy(fp_shm + SHM_PB_OFF + SHM_PB_SIZE, pp, SHM_PP_SIZE);
-    o = fp_shm + SHM_HDR;
-    for (i = 0; i < 240u * 240u; i++) {
-        uint16_t p = (uint16_t)((lcd[i] >> 8) | (lcd[i] << 8));     /* RGB565 as sent: big-endian */
-        uint32_t r = (p >> 11) & 31u, g = (p >> 5) & 63u, b = p & 31u;
-        *o++ = (uint8_t)((r << 3) | (r >> 2));
-        *o++ = (uint8_t)((g << 2) | (g >> 4));
-        *o++ = (uint8_t)((b << 3) | (b >> 2));
+    for (y = 0; y < 240u; y++) {
+        if (rows && !rows[y])
+            continue;
+        o = fp_shm + SHM_HDR + y * 240u * 3u;
+        for (i = y * 240u; i < (y + 1u) * 240u; i++) {
+            uint16_t p = (uint16_t)((lcd[i] >> 8) | (lcd[i] << 8));     /* RGB565 as sent: big-endian */
+            uint32_t r = (p >> 11) & 31u, g = (p >> 5) & 63u, b = p & 31u;
+            *o++ = (uint8_t)((r << 3) | (r >> 2));
+            *o++ = (uint8_t)((g << 2) | (g >> 4));
+            *o++ = (uint8_t)((b << 3) | (b >> 2));
+        }
     }
     __atomic_store_n(sq, (seq | 1u) + 1u, __ATOMIC_RELEASE);
 }
 
+static int fp_pub_all = 1;
+static const uint8_t fp_no_rows[240];                                /* the shm's screen is not fp_publish's copy: all rows */
 /* (no firmware running: a black screen and a block that says so, at once, so a reader drops its latches) */
 static void fp_publish_off(void)
 {
@@ -350,27 +364,80 @@ static void fp_publish_off(void)
     memset(&pb, 0, sizeof pb);
     pb.boots = fp_boots;
     pb.flags = (uint8_t)(fp_notes_on ? 4u : 0u);
-    fp_publish_raw(black, &pb, 0);
+    fp_publish_raw(black, 0, &pb, 0);
+    fp_pub_all = 1;
 }
 
-/* pp: the params block to publish (fpp_blk, or Low's staged copy of it) */
-static void fp_publish(const uint16_t *lcd, const fp_panel_t *pb, const uint8_t *pp, uint32_t now_ms, int force)
+/* someone shows the screen: the header's reader word moved within FP_READER_MS (real time; worker) */
+static int fp_watched(void)
+{
+    static uint32_t seen;
+    static struct timespec at;
+    struct timespec t;
+    uint32_t v;
+    if (!fp_shm)
+        return 0;
+    v = __atomic_load_n((const uint32_t *)(fp_shm + SHM_READER_OFF), __ATOMIC_RELAXED);
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    if (v != seen) {
+        seen = v;
+        at = t;
+        return 1;
+    }
+    return v && (uint64_t)(t.tv_sec - at.tv_sec) * 1000u + (uint64_t)((t.tv_nsec - at.tv_nsec) / 1000000L) < FP_READER_MS;
+}
+/* (rows of 240 pixels: differ? A plain loop the compiler vectorises: musl's memcmp is a byte loop) */
+static int fp_row_differs(const uint16_t *a, const uint16_t *b)
+{
+    uint32_t i, d = 0;
+    for (i = 0; i < 240u; i++)
+        d |= (uint32_t)(a[i] ^ b[i]);
+    return d != 0;
+}
+/* The screen, the panel block and the params block into the shm, when any changed (and a heartbeat each second of
+ * device time). lcd_writes: the panel's count (fm1core.h: bumped by every change to lcd), so an unchanged screen costs
+ * nothing; a changed one is compared row by row and only the changed rows are converted, and only while someone looks
+ * (fp_watched), else once a second. pp: the params block (fpp_blk, or Low's staged copy), pp_gen its generation. */
+static void fp_publish(const uint16_t *lcd, uint32_t lcd_writes, const fp_panel_t *pb, const uint8_t *pp, uint32_t pp_gen,
+                       uint32_t now_ms, int force)
 {
     static uint16_t prev[240 * 240];
     static fp_panel_t prev_pb;
-    static uint8_t prev_pp[SHM_PP_SIZE];
-    static uint32_t last_ms;
+    static uint32_t last_ms, pix_ms, prev_writes, prev_pp_gen;
+    static int have_pp;
+    uint8_t rows[240];
+    uint32_t y, nrows = 0;
+    int pix, pb_ch, pp_ch, watched;
     if (!fp_shm)
         return;
-    if (!force && !memcmp(prev, lcd, sizeof prev) && !memcmp(&prev_pb, pb, sizeof prev_pb)
-        && (!fpp_n || !memcmp(prev_pp, pp, sizeof prev_pp)) && now_ms - last_ms < 1000u)
-        return;                                          /* unchanged (a heartbeat each second of device time) */
-    memcpy(prev, lcd, sizeof prev);
-    if (fpp_n)
-        memcpy(prev_pp, pp, sizeof prev_pp);
+    watched = fp_watched();                              /* (every time: it notices the word's moves as they come) */
+    pb_ch = memcmp(&prev_pb, pb, sizeof prev_pb) != 0;
+    pp_ch = fpp_n && pp && (!have_pp || pp_gen != prev_pp_gen);
+    /* the pixels: when the count moved and someone looks; at least once a second (nobody looks, a reader that can't
+     * say so, a glue that forgot to count); after fp_publish_off */
+    pix = force || fp_pub_all || now_ms - pix_ms >= 1000u || (lcd_writes != prev_writes && watched);
+    if (pix) {
+        const int all = fp_pub_all || force;
+        for (y = 0; y < 240u; y++) {
+            rows[y] = (uint8_t)(all || fp_row_differs(prev + y * 240u, lcd + y * 240u));
+            if (rows[y]) {
+                memcpy(prev + y * 240u, lcd + y * 240u, 240u * sizeof *prev);
+                nrows++;
+            }
+        }
+        prev_writes = lcd_writes;
+        pix_ms = now_ms;
+    }
+    if (!force && !nrows && !pb_ch && !pp_ch && now_ms - last_ms < 1000u)
+        return;                                          /* unchanged */
     prev_pb = *pb;
     last_ms = now_ms;
-    fp_publish_raw(prev, pb, fpp_n ? prev_pp : 0);
+    if (pp_ch) {
+        prev_pp_gen = pp_gen;
+        have_pp = 1;
+    }
+    fp_publish_raw(prev, nrows ? rows : fp_no_rows, pb, pp_ch || force ? pp : 0);
+    fp_pub_all = 0;
 }
 
 /* ---------------------------------------------------------------- the flash --- */
@@ -814,15 +881,22 @@ static uint16_t fp_stage_lcd[240 * 240];
 static fp_panel_t fp_stage_pb;
 static uint32_t fp_stage_ms, fp_stage_seq;              /* (seq atomic: odd while run() writes) */
 static uint8_t fp_stage_pp[SHM_PP_SIZE];                 /* the params block (fm1params.h), with the screen */
+static uint32_t fp_stage_writes, fp_stage_pp_gen;        /* what the copies are of: the panel's lcd_writes, fpp_gen */
+static int fp_stage_have;                                /* (0: copy both, e.g. after a power-on) */
 static void fp_stage_screen(const fp_dev_t *d, const fp_panel_t *pb)
 {
     uint32_t q = __atomic_load_n(&fp_stage_seq, __ATOMIC_RELAXED);
+    const uint32_t w = d->c->panel->lcd_writes;
     __atomic_store_n(&fp_stage_seq, q + 1u, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
-    memcpy(fp_stage_lcd, d->c->panel->lcd, sizeof fp_stage_lcd);
+    if (!fp_stage_have || w != fp_stage_writes)          /* (the screen only when the core drew: 115 KB) */
+        memcpy(fp_stage_lcd, d->c->panel->lcd, sizeof fp_stage_lcd);
+    fp_stage_writes = w;
     fp_stage_pb = *pb;
-    if (fpp_n)
+    if (fpp_n && (!fp_stage_have || fpp_gen != fp_stage_pp_gen))
         memcpy(fp_stage_pp, fpp_blk, sizeof fp_stage_pp);
+    fp_stage_pp_gen = fpp_gen;
+    fp_stage_have = 1;
     fp_stage_ms = d->ms;
     __atomic_store_n(&fp_stage_seq, q + 2u, __ATOMIC_RELEASE);
 }
@@ -879,7 +953,7 @@ static void fp_dev_step(fp_dev_t *d, int low)
         if (low)
             fp_stage_screen(d, &pb);
         else
-            fp_publish(d->c->panel->lcd, &pb, fpp_blk, d->ms, 0);
+            fp_publish(d->c->panel->lcd, d->c->panel->lcd_writes, &pb, fpp_blk, fpp_gen, d->ms, 0);
         BS_PART(4, bt);
     }
     if (d->ms - fp_last_chk >= 2000u) {                  /* sounds / settings the firmware saved: keep them */
@@ -949,18 +1023,31 @@ static void fp_helper(void)
     static uint16_t lcd[240 * 240];
     static fp_panel_t pb;
     static uint8_t pp[SHM_PP_SIZE];
-    static uint32_t done_seq;
-    uint32_t q = __atomic_load_n(&fp_stage_seq, __ATOMIC_ACQUIRE), ms;
+    static uint32_t done_seq, writes, pp_gen, boots;
+    static int have;                                     /* lcd and pp are the copies of writes / pp_gen, of power-on boots */
+    uint32_t q = __atomic_load_n(&fp_stage_seq, __ATOMIC_ACQUIRE), ms, w, g, b;
     if (q != done_seq && !(q & 1u)) {
-        memcpy(lcd, fp_stage_lcd, sizeof lcd);
+        w = fp_stage_writes;
+        g = fp_stage_pp_gen;
+        b = fp_stage_pb.boots;
+        if (b != boots)
+            have = 0;                                    /* (another power-on: its counts start again) */
+        if (!have || w != writes)
+            memcpy(lcd, fp_stage_lcd, sizeof lcd);
         pb = fp_stage_pb;
-        if (fpp_n)
+        if (fpp_n && (!have || g != pp_gen))
             memcpy(pp, fp_stage_pp, sizeof pp);
         ms = fp_stage_ms;
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if (__atomic_load_n(&fp_stage_seq, __ATOMIC_RELAXED) == q) {
             done_seq = q;
-            fp_publish(lcd, &pb, pp, ms, 0);
+            writes = w;
+            pp_gen = g;
+            boots = b;
+            have = 1;
+            fp_publish(lcd, writes, &pb, pp, pp_gen, ms, 0);
+        } else {
+            have = 0;                                    /* (torn: copy both again) */
         }
     }
     if (fp_flash_req && fp_flash_mem) {
@@ -1056,6 +1143,7 @@ static void *fp_worker(void *arg)
             fp_boots++;
             fp_publish_off();
             fpp_reset();
+            fp_stage_have = 0;                           /* (Low's staging: the new core's counts start again) */
             fp_cur = want;                               /* a core that fails to load is not retried until the port changes */
 #ifdef FM1_BURST_STATS
             fp_bs.primed = 0;

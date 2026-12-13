@@ -118,11 +118,15 @@ LICENSES/). Trademarks (FM-1, Felucca, Mutable Instruments, DX7) are their owner
 ## The shared memory file
 
 `/dev/shm/fm1player_<pid of the plugin's process>`, written by the plugin's worker thread every 16 ms of device time when
-the screen or the panel changed (else once a second). Little endian.
+the screen or the panel changed (else once a second). Little endian. The screen's pixels are converted at that rate only
+while a reader shows them, else once a second: a reader that shows the screen bumps the header's reader word (offset 24)
+at least once a second (the widgets: every 0.25 s while their screen is drawn); the plugin treats a word that moved in
+the last 2 s as "shown". The file is created 0644: a reader of another user can't write it and gets a frame a second.
+Only the rows that changed are converted.
 
 | offset | | |
 |---|---|---|
-| 0 | `u32` magic `FMP1`, `u32` version 1, `u32` seq, `u16` w, `u16` h, `u32` format (1 = RGB888), `u32` features (bit 0: the panel block follows the pixels; bit 1: the params block follows it), 8 bytes 0 | header, 32 bytes |
+| 0 | `u32` magic `FMP1`, `u32` version 1, `u32` seq, `u16` w, `u16` h, `u32` format (1 = RGB888), `u32` features (bit 0: the panel block follows the pixels; bit 1: the params block follows it), `u32` reader (written by readers: any change = the screen is shown), 4 bytes 0 | header, 32 bytes |
 | 32 | w x h x 3 bytes | the screen, RGB888 |
 | 172832 | the panel block (`FMPB`, below) | when features bit 0 is set |
 | 173344 | the params block (`FMPR`, below) | when features bit 1 is set (a firmware's URI) |

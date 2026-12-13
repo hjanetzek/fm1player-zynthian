@@ -233,6 +233,7 @@ static void fpp_meta_fill(const fm1core_t *c)
         fpp_max[s] = p->max > p->min ? p->max : 0;
         m++;
     }
+    fpp_gen++;
 }
 /* after each device ms (fp_worker); frame: a device frame was run */
 static void fpp_tick(fp_dev_t *d, int frame)
@@ -288,33 +289,32 @@ static void fpp_tick(fp_dev_t *d, int frame)
         const fm1param_t *p = &c->params[fpp_slot[s].entry];
         int32_t v = p->get ? p->get() : 0;
         fpp_shm_slot_t *o = (fpp_shm_slot_t *)(fpp_blk + SHM_PP_SLOT0 + (uint32_t)s * SHM_PP_SLOTSZ);
-        if (v != o->value || !fpp_ready || !o->sym[0] || relabel != fpp_label_epoch) {   /* (the text: when the
-                                                          * value moved or the descriptors may have) */
+        if (v != o->value || !o->sym[0] || relabel != fpp_label_epoch) {   /* (the text: when the value moved or
+                                                          * the descriptors may have) */
             const fm1param_t *t = fpp_slot[s].meta ? fpp_entry(c, s) : p;
             o->value = v;
-            snprintf(o->sym, sizeof o->sym, "%s", fpp_slot[s].sym);
+            if (!o->sym[0])
+                memcpy(o->sym, fpp_slot[s].sym, sizeof o->sym);
             o->text[0] = 0;
             if (t->text)
                 t->text(v, o->text, sizeof o->text);
             else
                 snprintf(o->text, sizeof o->text, "%d", (int)v);
+            fpp_gen++;
         }
         __atomic_store_n(&fpp_val[s], v, __ATOMIC_RELAXED);
     }
     if (d->ms >= d->boot_ms)
         __atomic_store_n(&fpp_ready, 1, __ATOMIC_RELEASE);
     {
-        uint32_t *h = (uint32_t *)fpp_blk;
-        h[0] = SHM_PP_MAGIC;
-        h[1] = 1;
-        h[2] = SHM_PP_SIZE;
-        h[3] = fpp_label_epoch;
-        h[4] = (uint32_t)fpp_n;
-        h[5] = 0;
+        uint32_t *h = (uint32_t *)fpp_blk, n[8] = {SHM_PP_MAGIC, 1, SHM_PP_SIZE, fpp_label_epoch, (uint32_t)fpp_n, 0,
+                                                    fp_boots, fpp_ready ? 1u : 0u};
         for (int s = 0; s < fpp_n; s++)
-            h[5] += fpp_slot[s].meta;
-        h[6] = fp_boots;
-        h[7] = fpp_ready ? 1u : 0u;
+            n[5] += fpp_slot[s].meta;
+        if (memcmp(h, n, sizeof n)) {
+            memcpy(h, n, sizeof n);
+            fpp_gen++;
+        }
     }
 }
 
@@ -372,6 +372,7 @@ static void fpp_init(const char *uri)
     memset(fpp_in, 0, sizeof fpp_in);
     memset(fpp_out, 0, sizeof fpp_out);
     memset(fpp_blk, 0, sizeof fpp_blk);
+    fpp_gen++;
     if (strcmp(uri, FP_URI_FELUCCA))
         return;
     snprintf(fpp_fixed_id, sizeof fpp_fixed_id, "felucca");
