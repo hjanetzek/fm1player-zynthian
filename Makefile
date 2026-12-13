@@ -8,7 +8,8 @@
 #                             e.g. a packager's, is copied instead)
 #   make test                 a host harness: loads the .so and one core from ./cores, plays it, checks audio + screen;
 #                             with a mock core: the knob ports, the panel's key / hold ports and the shm panel block,
-#                             the events' timing and the Clock port (test_clock)
+#                             the events' timing and the Clock port (test_clock);
+#                             then every core in ./cores in turn: it boots, its screen is published, a note sounds
 # LV2_INC: the directory that holds lv2/ (Debian trixie: apt install lv2-dev); CPPFLAGS, CFLAGS, LDFLAGS: as usual
 CC      ?= cc
 LV2_INC ?= /usr/include
@@ -27,7 +28,7 @@ bundle: fm1player.so manifest.ttl gen_ttl.py VERSION firmware-sources.txt
 	python3 gen_ttl.py build/fm1player.lv2/fm1player.ttl build/fm1player.lv2/cores
 	if [ -f SOURCES.txt ]; then cp SOURCES.txt build/fm1player.lv2/; else sh tools/firmware_sources.sh build/fm1player.lv2/SOURCES.txt; fi
 
-test: fm1player.so test/harness.c test/test_knobs.c test/test_panel.c test/test_clock.c test/mock_core.c
+test: fm1player.so test/harness.c test/test_knobs.c test/test_panel.c test/test_clock.c test/mock_core.c test/test_cores.c
 	$(CC) -O2 -std=gnu99 -Wall -I$(LV2_INC) -o test/harness test/harness.c -ldl -lm
 	cd test && ./harness ../fm1player.so
 	$(CC) -shared -fPIC -I. -o test/mock_core.so test/mock_core.c
@@ -38,13 +39,15 @@ test: fm1player.so test/harness.c test/test_knobs.c test/test_panel.c test/test_
 	$(CC) -O2 -std=gnu99 -Wall -I$(LV2_INC) -o test/test_clock test/test_clock.c -ldl -lm
 	cd test && ./test_clock ../fm1player.so 48000
 	cd test && ./test_clock ../fm1player.so 44100 timing
+	$(CC) -O2 -std=gnu99 -Wall -I$(LV2_INC) -o test/test_cores test/test_cores.c -ldl -lm
+	cd test && ./test_cores ../fm1player.so
 
 # the device panel widget against a fake shm file and the bundle's TTL (needs pytest and uniwidgets 0.2.0)
 test-widget: bundle
 	python3 -m pytest -q test/test_device_widget.py
 
 clean:
-	rm -f fm1player.so test/harness test/test_knobs test/test_panel test/test_clock test/mock_core.so
+	rm -f fm1player.so test/harness test/test_knobs test/test_panel test/test_clock test/test_cores test/mock_core.so
 	rm -rf build
 
 .PHONY: bundle test test-widget clean
