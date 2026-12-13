@@ -118,6 +118,61 @@ static int read_shm(const char *ppm)
     }
     return nz;
 }
+/* the screen-change check: the reader word (header offset 24) says the screen is shown; the plugin converts the
+ * screen at its publish rate only then, else once a second */
+static uint32_t touches;
+static void shm_touch(void)
+{
+    char p[256];
+    FILE *f;
+    snprintf(p, sizeof p, "%s/fm1player_%d", shm_dir(), (int)getpid());
+    if ((f = fopen(p, "r+b"))) {
+        touches++;
+        fseek(f, 24, SEEK_SET);
+        fwrite(&touches, 4, 1, f);
+        fclose(f);
+    }
+}
+static double play(double sec, double *peak);
+/* seconds until the published screen differs from snap (-1: not within max_s); watched: the reader word is bumped */
+static double wait_change(const uint8_t *snap, double max_s, int watched)
+{
+    double t0 = now_s();
+    while (now_s() - t0 < max_s) {
+        if (watched)
+            shm_touch();
+        play(0.01, 0);
+        read_shm(0);
+        if (memcmp(shm + 32, snap, 240 * 240 * 3))
+            return now_s() - t0;
+    }
+    return -1.0;
+}
+/* an input that changes the screen (EDIT, else SELECT, else K1), then the wait; -1: no change seen */
+static float *ctlp;
+static double kick_and_wait(int watched, int *how)
+{
+    static uint8_t snap[240 * 240 * 3];
+    double t;
+    int step;
+    for (step = 0; step < 3; step++) {
+        if (watched)
+            shm_touch();
+        play(0.3, 0);                                             /* (a still screen to start from) */
+        read_shm(0);
+        memcpy(snap, shm + 32, sizeof snap);
+        if (step == 0) ctlp[11 + 4] = 1;                          /* EDIT */
+        else if (step == 1) ctlp[5] = (float)(((int)ctlp[5] + 3) % 128);   /* SELECT +3 */
+        else ctlp[7] = (float)(((int)ctlp[7] + 5) % 128);         /* K1 +5 */
+        t = wait_change(snap, 2.0, watched);
+        ctlp[11 + 4] = 0;
+        if (t >= 0) {
+            *how = step;
+            return t;
+        }
+    }
+    return -1.0;
+}
 static const char *pb_str(int off, int n) { static char s[16][64]; static int k; k = (k + 1) & 15; memcpy(s[k], shm + 32 + 240 * 240 * 3 + off, n); s[k][n] = 0; return s[k]; }
 
 static const LV2_Descriptor *d;
@@ -235,6 +290,46 @@ int main(int argc, char **argv)
         if (peak > 1.0)
             printf("  note %s: peaks at %.3f with two notes at Level 0.7 (the firmware's own level)\n", ids[k], peak);
         CHECK(ms_rate > 0.9, "%s: the device clock keeps up", ids[k]);
+        {   /* the screen follows a change: at once while shown, within about a second while nobody looks */
+            static const char *in[3] = {"EDIT", "SELECT", "K1"};
+            int hw = -1, hu = -1;
+            double tw, tu;
+            ctlp = ctl;
+            tw = kick_and_wait(1, &hw);
+            play(2.5, 0);                                         /* (nobody looks any more) */
+            tu = kick_and_wait(0, &hu);
+            CHECK(tw >= 0 && tw < 0.25, "%s: the screen follows a change while shown (%s: %.0f ms)", ids[k],
+                  hw >= 0 ? in[hw] : "-", tw * 1000.0);
+            CHECK(tu >= 0 && tu < 1.4, "%s: and within a second while nobody looks (%s: %.0f ms)", ids[k],
+                  hu >= 0 ? in[hu] : "-", tu * 1000.0);
+            {   /* K1 turned every 50 ms for 2 s: the screen's changes seen (nobody looking: at most one a second) */
+                int w, nch[2] = {0, 0};
+                static uint8_t last[240 * 240 * 3];
+                for (w = 1; w >= 0; w--) {
+                    double t0;
+                    long it = 0;
+                    if (!w)
+                        play(2.5, 0);
+                    read_shm(0);
+                    memcpy(last, shm + 32, sizeof last);
+                    t0 = now_s();
+                    while (now_s() - t0 < 2.0) {
+                        if (w)
+                            shm_touch();
+                        if (++it % 5 == 0)
+                            ctl[7] = (float)(((int)ctl[7] + 1) % 128);
+                        play(0.01, 0);
+                        read_shm(0);
+                        if (memcmp(shm + 32, last, sizeof last)) {
+                            memcpy(last, shm + 32, sizeof last);
+                            nch[w]++;
+                        }
+                    }
+                }
+                CHECK(nch[0] <= 3, "%s: K1 turning for 2 s: %d screen changes published while shown, %d while nobody looks",
+                      ids[k], nch[1], nch[0]);
+            }
+        }
     }
     d->deactivate(h);
     d->cleanup(h);
