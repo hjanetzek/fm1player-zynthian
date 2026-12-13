@@ -32,7 +32,7 @@ in each release, `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
 - A worker thread drives the device clock (1 ms ticks, a screen frame every 15 ms, audio in 128-frame blocks at 44.1 kHz) and
   feeds an audio ring that `run()` reads, resampling linearly when the host rate differs. `run()` itself does no
   firmware work, so its cost does not depend on the firmware.
-- The screen is published to `/dev/shm/fm1player_<pid>` (mode 0644, so a UI running as another user can read it: it carries
+- The screen is published to `/dev/shm/fm1player_<pid>` (`$FM1_SHM_DIR/fm1player_<pid>` when that is set: the tests use it where `/dev/shm` isn't writable, e.g. in sandboxed package builds) (mode 0644, so a UI running as another user can read it: it carries
   only the screen and the panel's lights; a sequence counter around the pixels, RGB888), with the panel block after the
   pixels (below); the widget maps it.
 - Control ports: Level, Notes as keys, the six endless knobs on Zynthian's pages (Select, Algorithm, Knob 1..4) as *relative*

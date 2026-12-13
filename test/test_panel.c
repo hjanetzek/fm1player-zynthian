@@ -65,12 +65,32 @@ static int read_log(logline_t *out, int max)
 static logline_t lg[4096];
 static logline_t last_line(void) { int n = read_log(lg, 4096); logline_t z; memset(&z, 0, sizeof z); return n ? lg[n - 1] : z; }
 
+/* The plugin publishes to $FM1_SHM_DIR (default /dev/shm): where /dev/shm isn't writable (a sandboxed
+ * build, e.g. pmbootstrap's chroot in CI), the tests use a temporary directory instead */
+static const char *shm_dir(void) { const char *d = getenv("FM1_SHM_DIR"); return d && *d ? d : "/dev/shm"; }
+static char shm_tmp[] = "/tmp/fm1player-shm.XXXXXX";
+static void shm_dir_cleanup(void)
+{
+    char f[256];
+    snprintf(f, sizeof f, "%s/fm1player_%d", shm_tmp, (int)getpid());
+    unlink(f);
+    rmdir(shm_tmp);
+}
+static void shm_dir_setup(void)
+{
+    if (access(shm_dir(), W_OK) == 0) return;
+    if (mkdtemp(shm_tmp)) {
+        setenv("FM1_SHM_DIR", shm_tmp, 1);
+        atexit(shm_dir_cleanup);
+        printf("  note /dev/shm isn't writable: the screen goes to %s\n", shm_tmp);
+    }
+}
 static uint8_t *shm_read(void)
 {
     static uint8_t buf[PB_OFF + 512];
-    char p[64];
+    char p[256];
     FILE *f;
-    snprintf(p, sizeof p, "/dev/shm/fm1player_%d", (int)getpid());
+    snprintf(p, sizeof p, "%s/fm1player_%d", shm_dir(), (int)getpid());
     if (!(f = fopen(p, "rb"))) return 0;
     memset(buf, 0, sizeof buf);
     if (fread(buf, 1, sizeof buf, f) != sizeof buf) { fclose(f); return 0; }
@@ -82,6 +102,7 @@ static int32_t i32(const uint8_t *b, int off) { int32_t v; memcpy(&v, b + off, 4
 
 int main(int argc, char **argv)
 {
+    shm_dir_setup();
     void *dl = dlopen(argc > 1 ? argv[1] : "../fm1player.so", RTLD_NOW);
     const LV2_Descriptor *(*get)(uint32_t);
     LV2_URID_Map map = {0, map_cb};

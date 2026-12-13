@@ -107,13 +107,33 @@ static void choose_preset_id(const LV2_Descriptor *d, LV2_Handle h, const char *
     CHECK(st_back_id[0], "the firmware's id is saved too ('%s')", st_back_id);
 }
 static void choose_preset(const LV2_Descriptor *d, LV2_Handle h, int fw, int patch) { choose_preset_id(d, h, 0, fw, patch, fw, patch); }
+/* The plugin publishes to $FM1_SHM_DIR (default /dev/shm): where /dev/shm isn't writable (a sandboxed
+ * build, e.g. pmbootstrap's chroot in CI), the tests use a temporary directory instead */
+static const char *shm_dir(void) { const char *d = getenv("FM1_SHM_DIR"); return d && *d ? d : "/dev/shm"; }
+static char shm_tmp[] = "/tmp/fm1player-shm.XXXXXX";
+static void shm_dir_cleanup(void)
+{
+    char f[256];
+    snprintf(f, sizeof f, "%s/fm1player_%d", shm_tmp, (int)getpid());
+    unlink(f);
+    rmdir(shm_tmp);
+}
+static void shm_dir_setup(void)
+{
+    if (access(shm_dir(), W_OK) == 0) return;
+    if (mkdtemp(shm_tmp)) {
+        setenv("FM1_SHM_DIR", shm_tmp, 1);
+        atexit(shm_dir_cleanup);
+        printf("  note /dev/shm isn't writable: the screen goes to %s\n", shm_tmp);
+    }
+}
 static uint32_t frame(const char *name, int *nz, uint32_t *seq_out)
 {
-    char p[64], o[128];
+    char p[256], o[128];
     FILE *f;
     uint8_t *buf = malloc(32 + 240 * 240 * 3);
     uint32_t h = 2166136261u, i, s1, s2;
-    snprintf(p, sizeof p, "/dev/shm/fm1player_%d", (int)getpid());
+    snprintf(p, sizeof p, "%s/fm1player_%d", shm_dir(), (int)getpid());
     f = fopen(p, "rb");
     if (!f) { free(buf); *nz = -1; return 0; }
     fread(buf, 1, 32 + 240 * 240 * 3, f);
@@ -140,6 +160,7 @@ static double energy(const float *L, const float *R, int n) { double e = 0; int 
 
 int main(int argc, char **argv)
 {
+    shm_dir_setup();
     const char *so = argc > 1 ? argv[1] : "../fm1player.so";
     double rate = argc > 2 ? atof(argv[2]) : 44100.0;
     void *dl = dlopen(so, RTLD_NOW | RTLD_LOCAL);
@@ -234,7 +255,7 @@ int main(int argc, char **argv)
     CHECK(fpdbg(2) - u0 < 1000, "few underruns (%d, of which core loads account for the silence)", fpdbg(2) - u0);
     d->deactivate(h);
     d->cleanup(h);
-    { char p[64]; snprintf(p, sizeof p, "/dev/shm/fm1player_%d", (int)getpid()); CHECK(access(p, F_OK) != 0, "shared memory removed at cleanup"); }
+    { char p[64]; snprintf(p, sizeof p, "%s/fm1player_%d", shm_dir(), (int)getpid()); CHECK(access(p, F_OK) != 0, "shared memory removed at cleanup"); }
     CHECK(access("out/data/choralroot/flash.bin", F_OK) == 0 || access("out/data", F_OK) == 0, "flash data folder created");
     printf("%s\n", fails ? "FAILED" : "all checks passed");
     return fails ? 1 : 0;

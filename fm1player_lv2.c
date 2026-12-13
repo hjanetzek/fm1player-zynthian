@@ -164,17 +164,21 @@ static void fp_scan(const char *bundle)
 #define SHM_PB_MAGIC 0x42504D46u                         /* "FMPB" little endian */
 #define SHM_SIZE (SHM_PB_OFF + SHM_PB_SIZE)
 static uint8_t *fp_shm;
-static char fp_shm_path[64];
+static char fp_shm_path[256];
 static volatile int fp_notes_on;                         /* Notes as keys (for the panel block's flags) */
 static uint32_t fp_boots;
 
 static void fp_shm_open(void)
 {
     int fd;
-    snprintf(fp_shm_path, sizeof fp_shm_path, "/dev/shm/fm1player_%d", (int)getpid());
+    /* FM1_SHM_DIR: another directory than /dev/shm (sandboxed builds' tests, where /dev/shm isn't writable) */
+    const char *dir = getenv("FM1_SHM_DIR");
+    snprintf(fp_shm_path, sizeof fp_shm_path, "%s/fm1player_%d", dir && *dir ? dir : "/dev/shm", (int)getpid());
     fd = open(fp_shm_path, O_RDWR | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0)
+    if (fd < 0) {
+        fprintf(stderr, "fm1player: can't publish the screen to %s: %s\n", fp_shm_path, strerror(errno));
         return;
+    }
     if (ftruncate(fd, SHM_SIZE) == 0) {
         void *m = mmap(0, SHM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         if (m != MAP_FAILED) {
