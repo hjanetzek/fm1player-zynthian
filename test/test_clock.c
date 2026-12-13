@@ -128,6 +128,7 @@ static void marker(int id)
 {
     tev_t e = {0, {0x9F, (uint8_t)id, 1}, 3};
     period(&e, 1);
+    seconds(0.06);                                          /* (it reaches the core FP_LAT later: wait for it) */
 }
 
 /* ---- the mock core's log ---- */
@@ -216,6 +217,168 @@ static void test_timing(void)
         CHECK(fpdbg(5) == late0, "none reached it after its device ms (%d late)", fpdbg(5) - late0);
 }
 
+static int seg_a, seg_b;                                    /* the log lines between two markers */
+static int seg(int m1, int m2)
+{
+    int n = lg_read();
+    seg_a = find_marker(n, m1);
+    seg_b = find_marker(n, m2);
+    if (seg_a < 0 || seg_b < 0) { CHECK(0, "markers %d and %d in the log", m1, m2); seg_a = seg_b = 0; return 0; }
+    return 1;
+}
+static int idx_st_after(int from, int s) { return first_st(from, seg_b, s); }
+static void transport_to(double q) { while (tp.q < q - 1e-9) period(0, 0); }
+
+static void test_transport(void)
+{
+    double mean, jit, q3;
+    int n, i, a, b, c;
+    puts("Clock = Transport:");
+    ctl[P_CLOCK] = CLK_TRANSPORT;
+    tp.rolling = 0; tp.q = 0; tp.bpm = 120; tp.changed = 1;
+    period(0, 0);
+    marker(1);
+    seconds(1.0);
+    marker(2);
+    if (seg(1, 2)) {
+        n = pulses(seg_a, seg_b, &mean, &jit);
+        CHECK(n >= 48 && n <= 54, "stopped: the pulses run on at the tempo (%d in 1.06 s at 120 BPM, want ~51)", n);
+        CHECK(fabs(mean - 20.833) < 0.1 && jit <= 1.1, "  spaced %.3f ms (20.833), jitter %.2f ms", mean, jit);
+        CHECK(count_st(seg_a, seg_b, 0xFA) + count_st(seg_a, seg_b, 0xFB) + count_st(seg_a, seg_b, 0xFC) == 0, "  no start / stop");
+    }
+    tp.rolling = 1; tp.changed = 1;                         /* start at 0 */
+    transport_to(8.0);
+    q3 = tp.q;
+    marker(3);
+    tp.bpm = 150; tp.changed = 1;                           /* a tempo change */
+    seconds(2.0);
+    marker(4);
+    if (seg(2, 3)) {
+        a = idx_st_after(seg_a, 0xFA);
+        b = a >= 0 ? idx_st_after(a, 0xF8) : -1;
+        CHECK(a >= 0 && count_st(seg_a, seg_b, 0xFA) == 1, "start at 0: one Start (FA)");
+        CHECK(a >= 0 && b == a + 1 && lg[b].ms == lg[a].ms, "  pulse 0 with it (FA at line %d ms %u, first F8 at line %d ms %u)", a, a >= 0 ? lg[a].ms : 0, b, b >= 0 ? lg[b].ms : 0);
+        n = pulses(a, seg_b, &mean, &jit);
+        CHECK(abs(n - (int)ceil(q3 * 24.0 - 1e-9)) <= 1, "  24 pulses a quarter: %d for %.3f quarters (want %d)", n, q3, (int)ceil(q3 * 24.0 - 1e-9));
+        CHECK(fabs(mean - 20.833) < 0.05 && jit <= 1.1, "  at 120 BPM spaced %.3f ms (20.833), jitter %.2f ms (<= 1, + the resampler's sub-sample)", mean, jit);
+    }
+    if (seg(3, 4)) {
+        for (i = seg_a, c = 0; i < seg_b && c < 6; i++)       /* (from the 6th pulse on: the change is 60 ms in) */
+            if (st(lg[i].pkt) == 0xF8) c++;
+        n = pulses(i, seg_b, &mean, &jit);
+        CHECK(n >= 114 && n <= 120, "tempo 150 BPM: %d pulses in the next 2 s (want ~117)", n);
+        CHECK(fabs(mean - 16.667) < 0.05 && jit <= 1.1, "  spaced %.3f ms (16.667), jitter %.2f ms", mean, jit);
+        CHECK(count_st(seg_a, seg_b, 0xFA) + count_st(seg_a, seg_b, 0xFB) + count_st(seg_a, seg_b, 0xFC) + count_st(seg_a, seg_b, 0xF2) == 0, "  no start / stop / position");
+    }
+    tp.q = 20.3; tp.changed = 1;                            /* a locate while rolling */
+    seconds(1.0);
+    marker(5);
+    if (seg(4, 5)) {
+        a = idx_st_after(seg_a, 0xFC);
+        b = idx_st_after(seg_a, 0xF2);
+        c = idx_st_after(seg_a, 0xFB);
+        CHECK(a >= 0 && b > a && c > b, "locate while rolling: Stop, Song Position, Continue in that order (lines %d %d %d)", a, b, c);
+        if (b >= 0)
+            CHECK((lg[b].pkt >> 16 & 0x7F) + 128 * (lg[b].pkt >> 24 & 0x7F) == 82, "  Song Position 82 (the next sixteenth after quarter 20.3; got %u)", (lg[b].pkt >> 16 & 0x7F) + 128 * (lg[b].pkt >> 24 & 0x7F));
+        if (b >= 0 && c >= 0) {
+            CHECK(count_st(b, c, 0xF8) == 4, "  the pulses of the host's grid before it (%d, want 4)", count_st(b, c, 0xF8));
+            CHECK(c + 1 < seg_b && st(lg[c + 1].pkt) == 0xF8 && lg[c + 1].ms == lg[c].ms, "  Continue with the sixteenth's pulse");
+            CHECK(fabs((double)(lg[c].ms - lg[b].ms) - 80.0) <= 1.5, "  Continue %u ms after the locate (0.2 quarters at 150 BPM: 80 ms)", lg[c].ms - lg[b].ms);
+            n = pulses(c, seg_b, &mean, &jit);
+            CHECK(fabs(mean - 16.667) < 0.1 && jit <= 1.1, "  then spaced %.3f ms, jitter %.2f ms", mean, jit);
+        }
+    }
+    tp.rolling = 0; tp.changed = 1;                         /* stop */
+    seconds(0.5);
+    marker(6);
+    if (seg(5, 6)) {
+        n = pulses(seg_a, seg_b, &mean, &jit);
+        CHECK(count_st(seg_a, seg_b, 0xFC) == 1 && count_st(seg_a, seg_b, 0xFA) + count_st(seg_a, seg_b, 0xFB) == 0, "stop: one Stop (FC)");
+        CHECK(n >= 31 && n <= 37 && fabs(mean - 16.667) < 0.2, "  the pulses run on (%d in 0.56 s, want ~34; spaced %.3f ms)", n, mean);
+    }
+    tp.q = 2.3; tp.changed = 1;                             /* a locate while stopped, then a start there */
+    seconds(0.2);
+    tp.rolling = 1; tp.changed = 1;
+    seconds(1.0);
+    marker(7);
+    if (seg(6, 7)) {
+        a = idx_st_after(seg_a, 0xF2);
+        b = a >= 0 ? idx_st_after(a + 1, 0xF2) : -1;
+        c = idx_st_after(seg_a, 0xFB);
+        CHECK(a >= 0 && (lg[a].pkt >> 16 & 0x7F) == 9, "locate while stopped: Song Position 9 (quarter 2.3)");
+        CHECK(b > a && (lg[b].pkt >> 16 & 0x7F) == 10 && c > b, "start at quarter 2.3: Song Position 10, then Continue");
+        CHECK(count_st(seg_a, seg_b, 0xFA) == 0, "  no Start (FA): not at 0");
+        if (b >= 0 && c >= 0)
+            CHECK(fabs((double)(lg[c].ms - lg[b].ms) - 0.2 / 2.5 * 1000.0) <= 1.5, "  Continue on the sixteenth (%u ms on, want 80)", lg[c].ms - lg[b].ms);
+    }
+    {                                                       /* realtime messages on the input: ignored in Transport */
+        tev_t e[4] = {{10, {0xFA}, 1}, {20, {0xFB}, 1}, {30, {0xFC}, 1}, {40, {0xF2, 0x52, 0x09}, 3}};
+        period(e, 4);
+        seconds(0.3);
+        marker(8);
+        if (seg(7, 8))
+            CHECK(count_st(seg_a, seg_b, 0xFA) + count_st(seg_a, seg_b, 0xFB) + count_st(seg_a, seg_b, 0xFC) + count_st(seg_a, seg_b, 0xF2) == 0, "the input's Start / Continue / Stop / Song Position are dropped");
+    }
+    (void)i;
+}
+
+static void test_off_and_midi_in(void)
+{
+    double mean, jit;
+    int i, a, n, j;
+    long host[30];
+    double lo = 1e9, hi = -1e9;
+    puts("Clock = Off:");
+    ctl[P_CLOCK] = CLK_OFF;                                 /* (the transport still rolls) */
+    seconds(0.5);
+    {
+        tev_t e[2] = {{10, {0xF8}, 1}, {50, {0xFA}, 1}};
+        period(e, 2);
+    }
+    seconds(0.3);
+    marker(9);
+    if (seg(8, 9)) {
+        a = idx_st_after(seg_a, 0xFC);
+        CHECK(a >= 0 && count_st(seg_a, seg_b, 0xFC) == 1, "switched off while rolling: one Stop");
+        CHECK(a >= 0 && count_st(a, seg_b, 0xF8) == 0 && count_st(seg_a, seg_b, 0xFA) == 0, "  then no pulses at all (the input's neither)");
+    }
+    puts("Clock = MIDI in:");
+    ctl[P_CLOCK] = CLK_MIDI;
+    period(0, 0);
+    {
+        tev_t e1[2] = {{0, {0xF2, 0x05, 0x01}, 3}, {7, {0xFA}, 1}};
+        period(e1, 2);
+    }
+    for (i = 0; i < 30; i++) {                              /* pulses at frames all over the cycle */
+        tev_t e = {(uint32_t)((i * 53) % PERIOD), {0xF8}, 1};
+        host[i] = frames_total + e.fr;
+        period(&e, 1);
+        periods(3);
+    }
+    {
+        tev_t e2[2] = {{100, {0xFC}, 1}, {120, {0xFB}, 1}};
+        period(e2, 2);
+    }
+    seconds(0.2);
+    marker(10);
+    if (seg(9, 10)) {
+        a = idx_st_after(seg_a, 0xF2);
+        CHECK(a >= 0 && lg[a].pkt == (0x03u | 0xF2u << 8 | 0x05u << 16 | 0x01u << 24), "Song Position passed whole (CIN 3: %08x)", a >= 0 ? lg[a].pkt : 0);
+        CHECK(a >= 0 && idx_st_after(a, 0xFA) == a + 1, "  then Start");
+        n = pulses(seg_a, seg_b, &mean, &jit);
+        CHECK(n == 30, "the input's 30 pulses, no others (%d)", n);
+        for (i = 0, j = seg_a; i < 30 && j >= 0; i++, j = idx_st_after(j + 1, 0xF8)) {
+            j = idx_st_after(j, 0xF8);
+            if (j < 0) break;
+            double off = lg[j].ms - host[i] * 1000.0 / rate;
+            if (off < lo) lo = off;
+            if (off > hi) hi = off;
+        }
+        CHECK(hi - lo <= 1.05, "  at their frames: device ms - host ms spread %.2f ms", hi - lo);
+        CHECK(count_st(seg_a, seg_b, 0xFC) == 1 && count_st(seg_a, seg_b, 0xFB) == 1 && idx_st_after(seg_a, 0xFC) < idx_st_after(seg_a, 0xFB), "  Stop, Continue");
+    }
+}
+
 int main(int argc, char **argv)
 {
     void *dl;
@@ -258,11 +421,15 @@ int main(int argc, char **argv)
     clock_gettime(CLOCK_MONOTONIC, &now);
     t_wall = now.tv_sec + now.tv_nsec * 1e-9;
     tp.changed = 0;                                         /* (no transport yet: the timing part runs without one) */
-    seconds(1.0);                                           /* power-on */
+    seconds(3.0);                                           /* power-on (and the boot time, after which the clock would
+                                                             * tell the firmware the transport) */
     printf("rate %.0f Hz, %d frames a period\n", rate, PERIOD);
     test_timing();
     if (only_timing) goto done;
-
+    test_transport();
+    test_off_and_midi_in();
+    if (fpdbg)
+        CHECK(fpdbg(5) == 0, "nothing reached the core after its device ms (%d late)", fpdbg(5));
 done:
     d->deactivate(h);
     d->cleanup(h);

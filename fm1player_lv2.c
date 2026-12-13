@@ -32,6 +32,7 @@
 #include <lv2/atom/util.h>
 #include <lv2/urid/urid.h>
 #include <lv2/midi/midi.h>
+#include <lv2/time/time.h>
 #include <lv2/state/state.h>
 #include "fm1core.h"
 
@@ -51,8 +52,10 @@ enum {
     C_PRESETS = C_BTN0 + FM1P_NB,                        /* the PRESETS knob, relative as the other knobs */
     C_HOLD0,                                            /* 14 momentary buttons: held while 1 */
     C_KEY0 = C_HOLD0 + FM1P_NB,                         /* 27 keys: 0 up, 1..127 held with that velocity */
-    FP_NPORT = C_KEY0 + FM1P_NKEY
+    C_CLOCK = C_KEY0 + FM1P_NKEY,                       /* the MIDI clock the firmware gets: CLK_* */
+    FP_NPORT
 };
+enum { CLK_OFF, CLK_TRANSPORT, CLK_MIDI };              /* the Clock port: none / made from the host's transport / the MIDI input's */
 #define FP_NCTL (FP_NPORT - C_LEVEL)
 /* The firmware and the patch are not ports: a bank/preset (LV2 state) sets them, see fp_state_save/fp_state_restore. */
 static const uint8_t fp_enc_role[6] = {FM1P_E_SELECT, FM1P_E_ALGO, FM1P_E_K1, FM1P_E_K2, FM1P_E_K3, FM1P_E_K4};   /* Zynthian shows 4 controls a page: Level, Notes, Select, Algorithm; then the 4 knobs */
@@ -178,6 +181,8 @@ static uint8_t *fp_shm;
 static char fp_shm_path[256];
 static volatile int fp_notes_on;                         /* Notes as keys (for the panel block's flags) */
 static uint32_t fp_boots;
+static volatile uint32_t fp_ready_boots;                 /* fp_boots once the firmware is up (its boot_ms passed): the clock
+                                                          * tells a firmware that just came up where the transport is */
 
 static void fp_shm_open(void)
 {
@@ -711,7 +716,10 @@ static void *fp_worker(void *arg)
                     break;
                 if (early < -(int32_t)(FM1P_FS / 1000u) && d.ms > 0u)
                     fp_late++;
-                fp_do(&d, c);
+                /* (clock pulses more than 20 ms late, e.g. those queued while a firmware loaded, are dropped: a burst of
+                 * them would read as a wild tempo) */
+                if (!(c->kind == K_MIDI && (uint32_t)c->v == 0xF80Fu && early < -20 * (int32_t)(FM1P_FS / 1000u)))
+                    fp_do(&d, c);
                 __atomic_store_n(&fp_qr, r + 1u, __ATOMIC_RELEASE);
             }
             if (d.btn_held) {
@@ -724,6 +732,8 @@ static void *fp_worker(void *arg)
             }
             fp_run_ms(&d);
             fp_dev_ms = d.ms;
+            if (d.ms == d.boot_ms)
+                fp_ready_boots = fp_boots;
             if (d.ms - last_pub >= 16u) {
                 fp_panel_t pb;
                 last_pub = d.ms;
@@ -757,6 +767,23 @@ static void *fp_worker(void *arg)
 typedef struct {
     LV2_URID_Map *map;
     LV2_URID midi_ev, k_fw, k_fw_id, k_patch, t_int, t_str;
+    LV2_URID t_obj, t_blank, t_float, t_double, t_long;
+    LV2_URID tm_pos, tm_frame, tm_speed, tm_bar, tm_barbeat, tm_unit, tm_bpb, tm_bpm;
+    double rate;
+    int clock;                                           /* the Clock port's value (CLK_*) */
+    struct {                                             /* the host's transport (time:Position) and the clock made from it */
+        int known;                                       /* a position with a speed came */
+        int rolling;
+        int started;                                     /* the firmware was sent Start / Continue (and no Stop since) */
+        double qbpm;                                     /* quarter notes per minute (0: none yet) */
+        double q;                                        /* the host's position in quarter notes at `frame` (extrapolated) */
+        double cq;                                       /* the clock's: q while rolling; runs on at the tempo while stopped */
+        int64_t k;                                       /* the next pulse: when cq reaches k / 24 */
+        int64_t cont_k;                                  /* >= 0: Continue goes out with pulse cont_k (a start or locate
+                                                          * elsewhere than 0: on the next sixteenth) */
+        uint32_t frame;                                  /* in this run() */
+        uint32_t boots;                                  /* fp_boots the firmware was last told the transport at */
+    } tr;
     const LV2_Atom_Sequence *in;
     float *out[2];
     const float *cp[FP_NCTL];
@@ -783,12 +810,216 @@ static void fp_pull(float *l, float *r)
     __atomic_store_n(&fp_ar, rd + 1u, __ATOMIC_RELEASE);
 }
 
+/* the due time of what run() queues for frame f of this cycle (see fp_cmd_t); never before what it queued last, so the
+ * queue stays in order (fp_ar stands still in an underrun) */
+static void fp_due_at(fp_t *z, uint32_t f)
+{
+    uint32_t due = z->rd + (uint32_t)lrint((double)f * z->ratio) + FP_LAT;
+    if ((int32_t)(due - z->last_due) < 0)
+        due = z->last_due;
+    z->last_due = fp_due = due;
+}
+
+/* ------------------------------------------------------------------- the clock --- */
+/* Clock = Transport: MIDI clock as a DAW sends it to an FM-1 over USB, made from the host's time:Position (jalv sends one
+ * in each period where the transport started, stopped, moved or changed tempo, nothing while it rolls on: the position is
+ * extrapolated in between, as eDrumSynth does). 24 pulses (F8) a quarter note, placed at their frames, so they reach the
+ * firmware through the timed queue at 1 ms accuracy; the pulses go on at the tempo while the transport stands (as zynseq's
+ * and most DAWs' clock outputs do: the firmwares measure the tempo from them). A start at 0: Start (FA) and pulse 0. A start
+ * or a locate elsewhere: Song Position (F2, sixteenths), the pulses on the host's grid, Continue (FB) with the pulse of the
+ * next sixteenth. A locate while rolling: Stop (FC) first. A stop: FC. */
+#define FP_PK_RT(st) (0x0Fu | (uint32_t)(st) << 8)       /* a USB-MIDI packet: CIN F, one byte */
+static void fp_clk(fp_t *z, uint32_t f, uint32_t pkt)
+{
+    fp_due_at(z, f);
+    fp_push(K_MIDI, 0, (int32_t)pkt);
+}
+static void fp_clk_spp(fp_t *z, uint32_t f, double q)   /* Song Position: the sixteenth at or before q */
+{
+    double s = floor(q * 4.0 + 1e-6);
+    uint32_t v = s < 0 ? 0u : s > 16383 ? 16383u : (uint32_t)s;
+    fp_clk(z, f, 0x03u | 0xF2u << 8 | (v & 0x7Fu) << 16 | (v >> 7 & 0x7Fu) << 24);
+}
+/* the transport started (or the firmware is to be told it rolls) at frame f, at position q */
+static void fp_clk_start(fp_t *z, uint32_t f, double q)
+{
+    z->tr.q = z->tr.cq = q;
+    z->tr.k = (int64_t)ceil(q * 24.0 - 1e-6);           /* the next pulse on the host's grid */
+    if (q < 0.5 / 24.0) {                                /* at the song's start (within half a pulse): Start, pulse 0 */
+        fp_clk(z, f, FP_PK_RT(0xFA));
+        z->tr.cont_k = -1;
+        if (z->tr.k > 0)
+            z->tr.k = 0;                                 /* (pulse 0 is due at once) */
+    } else {                                             /* elsewhere: the next sixteenth, Continue with its pulse */
+        double s = ceil(q * 4.0 - 1e-6);
+        fp_clk_spp(z, f, s / 4.0);
+        z->tr.cont_k = (int64_t)s * 6;
+    }
+    z->tr.started = 1;
+}
+static void fp_clk_stop(fp_t *z, uint32_t f)
+{
+    if (z->tr.started)
+        fp_clk(z, f, FP_PK_RT(0xFC));
+    z->tr.started = 0;
+    z->tr.cont_k = -1;
+}
+/* the pulses (and a pending Continue) up to frame `to` of this run(); the positions move on */
+static void fp_clk_advance(fp_t *z, uint32_t to)
+{
+    double qpf, end;
+    if (to <= z->tr.frame)
+        return;
+    qpf = z->tr.qbpm / 60.0 / z->rate;                   /* quarter notes per frame */
+    end = z->tr.cq + (double)(to - z->tr.frame) * qpf;
+    if (z->clock == CLK_TRANSPORT && z->tr.known && qpf > 0.0)
+        while ((double)z->tr.k / 24.0 < end) {
+            double fr = (double)z->tr.frame + ((double)z->tr.k / 24.0 - z->tr.cq) / qpf;
+            uint32_t f = fr <= (double)z->tr.frame ? z->tr.frame : fr >= (double)to ? to - 1u : (uint32_t)fr;
+            if (z->tr.cont_k >= 0 && z->tr.k >= z->tr.cont_k) {
+                fp_clk(z, f, FP_PK_RT(0xFB));
+                z->tr.cont_k = -1;
+            }
+            fp_clk(z, f, FP_PK_RT(0xF8));
+            z->tr.k++;
+        }
+    if (z->tr.rolling)
+        z->tr.q += (double)(to - z->tr.frame) * qpf;
+    z->tr.cq = end;
+    z->tr.frame = to;
+}
+static int fp_atom_num(const fp_t *z, const LV2_Atom *a, double *v)
+{
+    if (!a)
+        return 0;
+    if (a->type == z->t_float)
+        *v = ((const LV2_Atom_Float *)a)->body;
+    else if (a->type == z->t_double)
+        *v = ((const LV2_Atom_Double *)a)->body;
+    else if (a->type == z->t_int)
+        *v = ((const LV2_Atom_Int *)a)->body;
+    else if (a->type == z->t_long)
+        *v = (double)((const LV2_Atom_Long *)a)->body;
+    else
+        return 0;
+    return *v == *v;
+}
+/* a time:Position at frame f (after fp_clk_advance(f)) */
+static void fp_position(fp_t *z, const LV2_Atom_Object *obj, uint32_t f)
+{
+    const LV2_Atom *bpm = 0, *speed = 0, *frame = 0, *bar = 0, *beat = 0, *bpb = 0, *unit = 0;
+    double v, u = 4.0, q = z->tr.q, b, bb, per_bar = 4.0;
+    int was_known = z->tr.known, roll = z->tr.rolling, jump;
+    lv2_atom_object_get(obj, z->tm_bpm, &bpm, z->tm_speed, &speed, z->tm_frame, &frame, z->tm_bar, &bar,
+                        z->tm_barbeat, &beat, z->tm_bpb, &bpb, z->tm_unit, &unit, 0);
+    if (fp_atom_num(z, unit, &v) && v >= 1.0 && v <= 64.0)
+        u = v;
+    if (fp_atom_num(z, bpm, &v) && v >= 1.0 && v < 1000.0)
+        z->tr.qbpm = v * 4.0 / u;
+    if (fp_atom_num(z, speed, &v)) {
+        z->tr.known = 1;
+        roll = v > 0.0;
+    }
+    if (fp_atom_num(z, bar, &b) && fp_atom_num(z, beat, &bb)) {
+        if (fp_atom_num(z, bpb, &v) && v > 0.0)
+            per_bar = v;
+        q = (b * per_bar + bb) * 4.0 / u;
+    } else if (fp_atom_num(z, frame, &v) && z->tr.qbpm > 0.0) {
+        q = v / z->rate * z->tr.qbpm / 60.0;             /* no bar and beat: the frame at the tempo */
+    }
+    if (!z->tr.known)
+        return;
+    jump = !was_known || fabs(q - z->tr.q) > 0.5 / 24.0; /* more than half a pulse away from where the host should be */
+    if (z->clock != CLK_TRANSPORT) {                     /* (only followed: the clock starts from it when switched on) */
+        z->tr.q = z->tr.cq = q;
+        z->tr.rolling = roll;
+        return;
+    }
+    if (roll && (!z->tr.rolling || !was_known)) {        /* start */
+        z->tr.rolling = 1;
+        fp_clk_start(z, f, q);
+    } else if (roll && jump) {                           /* a locate while rolling */
+        fp_clk_stop(z, f);
+        fp_clk_start(z, f, q);
+    } else if (!roll && z->tr.rolling) {                 /* stop (the pulses run on from where they are) */
+        z->tr.rolling = 0;
+        fp_clk_stop(z, f);
+        if (jump)
+            fp_clk_spp(z, f, q);
+        z->tr.q = q;
+    } else if (!roll && jump) {                          /* a locate while stopped */
+        fp_clk_spp(z, f, q);
+        z->tr.q = q;
+    } else {                                             /* the same place (a tempo change, a small correction) */
+        z->tr.q = q;
+        if (roll)
+            z->tr.cq = q;
+    }
+}
+/* The firmware's own clock setting, where the plugin can set it safely: Felucca and FMini follow USB clock only with
+ * CLK (G_CLOCK, global 2) = USB. Their editor SysEx (editor.c ED_SET: F0 7D 46 4C 03 scope=1 id=2 value as 14 bits LSB
+ * first + 8192, F7) sets it in RAM as the GLO page would; it is part of the project, so it reaches the flash only
+ * through the firmware's own autosave. Clock Off sets it back to INT. (Changing it stops the firmware's sequencer.)
+ * The other firmwares' settings are set by hand (see the help page). */
+static void fp_clk_setting(fp_t *z)
+{
+    int i = fp_loaded;
+    uint32_t v = z->clock == CLK_OFF ? 0u : 1u;          /* INT / USB */
+    if (i < 0 || i >= fp_ncores || (strcmp(fp_core_id[i], "felucca") && strcmp(fp_core_id[i], "fmini")))
+        return;
+    fp_push(K_MIDI, 0, (int32_t)(0x04u | 0xF0u << 8 | 0x7Du << 16 | 0x46u << 24));
+    fp_push(K_MIDI, 0, (int32_t)(0x04u | 0x4Cu << 8 | 0x03u << 16 | 0x01u << 24));
+    fp_push(K_MIDI, 0, (int32_t)(0x04u | 0x02u << 8 | v << 16 | 0x40u << 24));
+    fp_push(K_MIDI, 0, (int32_t)(0x05u | 0xF7u << 8));
+}
+/* a firmware came up (a power-on, a firmware switch, a reboot): its clock setting; and if the transport rolls, tell it,
+ * as a locate */
+static void fp_clk_resync(fp_t *z)
+{
+    uint32_t b = fp_ready_boots;
+    if (b == z->tr.boots)
+        return;
+    z->tr.boots = b;
+    if (b != fp_boots)
+        return;                                          /* (a firmware that is still booting: its turn comes) */
+    fp_clk_setting(z);
+    if (z->clock == CLK_TRANSPORT && z->tr.known && z->tr.rolling) {
+        z->tr.started = 0;
+        fp_clk_start(z, 0, z->tr.q);
+    }
+}
+/* the Clock port changed (at frame 0) */
+static void fp_clock_mode(fp_t *z, int mode)
+{
+    if (mode == z->clock)
+        return;
+    int was_off = z->clock == CLK_OFF;
+    if (z->clock == CLK_TRANSPORT)
+        fp_clk_stop(z, 0);
+    z->clock = mode;
+    if (was_off != (mode == CLK_OFF) && z->tr.boots == fp_boots && fp_ready_boots == fp_boots)
+        fp_clk_setting(z);                               /* (a firmware still booting gets it when it is up) */
+    if (mode == CLK_TRANSPORT && z->tr.known) {
+        z->tr.cq = z->tr.q;
+        z->tr.k = (int64_t)ceil(z->tr.cq * 24.0 - 1e-6);
+        if (z->tr.rolling)
+            fp_clk_start(z, 0, z->tr.q);
+    }
+}
+
 static void fp_midi(fp_t *z, const uint8_t *m, uint32_t sz)
 {
     uint32_t st, d1, d2, cin;
     int notes_as_keys = z->cp[C_NOTES - C_LEVEL] && *z->cp[C_NOTES - C_LEVEL] >= 0.5f;
-    if (sz < 1 || m[0] < 0x80u || m[0] >= 0xF0u)
-        return;                                          /* channel messages only (SysEx / clock are not passed) */
+    if (sz >= 1 && m[0] >= 0xF0u) {                      /* clock, start, stop, continue, song position: Clock = MIDI in only */
+        if (z->clock == CLK_MIDI && (m[0] == 0xF8u || m[0] == 0xFAu || m[0] == 0xFBu || m[0] == 0xFCu))
+            fp_push(K_MIDI, 0, (int32_t)FP_PK_RT(m[0]));
+        else if (z->clock == CLK_MIDI && m[0] == 0xF2u && sz >= 3)
+            fp_push(K_MIDI, 0, (int32_t)(0x03u | 0xF2u << 8 | (m[1] & 0x7Fu) << 16 | (uint32_t)(m[2] & 0x7Fu) << 24));
+        return;                                          /* (SysEx and the rest are not passed) */
+    }
+    if (sz < 1 || m[0] < 0x80u)
+        return;
     st = m[0];
     d1 = sz > 1 ? m[1] & 0x7Fu : 0;
     d2 = sz > 2 ? m[2] & 0x7Fu : 0;
@@ -835,6 +1066,22 @@ static LV2_Handle fp_instantiate(const LV2_Descriptor *d, double rate, const cha
     z->k_patch = z->map->map(z->map->handle, FP_URI "#patch");
     z->t_int = z->map->map(z->map->handle, LV2_ATOM__Int);
     z->t_str = z->map->map(z->map->handle, LV2_ATOM__String);
+    z->t_obj = z->map->map(z->map->handle, LV2_ATOM__Object);
+    z->t_blank = z->map->map(z->map->handle, LV2_ATOM__Blank);
+    z->t_float = z->map->map(z->map->handle, LV2_ATOM__Float);
+    z->t_double = z->map->map(z->map->handle, LV2_ATOM__Double);
+    z->t_long = z->map->map(z->map->handle, LV2_ATOM__Long);
+    z->tm_pos = z->map->map(z->map->handle, LV2_TIME__Position);
+    z->tm_frame = z->map->map(z->map->handle, LV2_TIME__frame);
+    z->tm_speed = z->map->map(z->map->handle, LV2_TIME__speed);
+    z->tm_bar = z->map->map(z->map->handle, LV2_TIME__bar);
+    z->tm_barbeat = z->map->map(z->map->handle, LV2_TIME__barBeat);
+    z->tm_unit = z->map->map(z->map->handle, LV2_TIME__beatUnit);
+    z->tm_bpb = z->map->map(z->map->handle, LV2_TIME__beatsPerBar);
+    z->tm_bpm = z->map->map(z->map->handle, LV2_TIME__beatsPerMinute);
+    z->rate = rate > 1000.0 ? rate : 44100.0;
+    z->clock = CLK_TRANSPORT;
+    z->tr.cont_k = -1;
     z->ratio = 44100.0 / (rate > 1000.0 ? rate : 44100.0);
     z->last_due = fp_due = __atomic_load_n(&fp_ar, __ATOMIC_RELAXED);
     fp_instances = 1;
@@ -894,7 +1141,10 @@ static void fp_controls(fp_t *z)
         if (!z->cp[i])
             continue;
         v = *z->cp[i];
-        if (i == 0) {                                    /* Level -> the MASTER pot */
+        if (i == C_CLOCK - C_LEVEL) {
+            int mode = (int)lrintf(v);
+            fp_clock_mode(z, mode < CLK_OFF || mode > CLK_MIDI ? CLK_TRANSPORT : mode);
+        } else if (i == 0) {                                    /* Level -> the MASTER pot */
             if (!z->have_last || v != z->last[0])
                 fp_push(K_MASTER, 0, (int32_t)(fminf(1.0f, fmaxf(0.0f, v)) * 1023.0f + 0.5f));
         } else if (i == C_NOTES - C_LEVEL) {
@@ -928,32 +1178,29 @@ static void fp_controls(fp_t *z)
     z->have_last = 1;
 }
 
-/* the due time of what run() queues for frame f of this cycle (see fp_cmd_t); never before what it queued last, so the
- * queue stays in order (fp_ar stands still in an underrun) */
-static void fp_due_at(fp_t *z, uint32_t f)
-{
-    uint32_t due = z->rd + (uint32_t)lrint((double)f * z->ratio) + FP_LAT;
-    if ((int32_t)(due - z->last_due) < 0)
-        due = z->last_due;
-    z->last_due = fp_due = due;
-}
-
 static void fp_run_cb(LV2_Handle h, uint32_t n)
 {
     fp_t *z = (fp_t *)h;
     uint32_t o;
     z->rd = __atomic_load_n(&fp_ar, __ATOMIC_ACQUIRE);
+    z->tr.frame = 0;
     fp_due_at(z, 0);
     fp_controls(z);
+    fp_clk_resync(z);
     if (z->in) {
         LV2_ATOM_SEQUENCE_FOREACH(z->in, ev)
         {
             uint32_t f = ev->time.frames < 0 ? 0u : ev->time.frames > (int64_t)n ? n : (uint32_t)ev->time.frames;
+            fp_clk_advance(z, f);
             fp_due_at(z, f);
             if (ev->body.type == z->midi_ev)
                 fp_midi(z, (const uint8_t *)(ev + 1), ev->body.size);
+            else if ((ev->body.type == z->t_obj || ev->body.type == z->t_blank)
+                     && ((const LV2_Atom_Object *)&ev->body)->body.otype == z->tm_pos)
+                fp_position(z, (const LV2_Atom_Object *)&ev->body, f);
         }
     }
+    fp_clk_advance(z, n);
     if (!z->out[0] || !z->out[1])
         return;
     if (z->ratio > 0.9999 && z->ratio < 1.0001) {

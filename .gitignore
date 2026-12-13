@@ -14,3 +14,4 @@ __pycache__/
 test/test_knobs
 test/test_panel
 test/test_clock
+test/core_clock

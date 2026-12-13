@@ -13,6 +13,7 @@ if not ids:
 HEAD = """@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
 @prefix atom:  <http://lv2plug.in/ns/ext/atom#> .
 @prefix midi:  <http://lv2plug.in/ns/ext/midi#> .
+@prefix time:  <http://lv2plug.in/ns/ext/time#> .
 @prefix doap:  <http://usefulinc.com/ns/doap#> .
 @prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix rdf:   <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n@prefix state: <http://lv2plug.in/ns/ext/state#> .\n@prefix pprops: <http://lv2plug.in/ns/ext/port-props#> .\n@prefix urid:  <http://lv2plug.in/ns/ext/urid#> .
@@ -30,7 +31,7 @@ HEAD = """@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
     lv2:port [
         a lv2:InputPort , atom:AtomPort ;
         atom:bufferType atom:Sequence ;
-        atom:supports midi:MidiEvent ;
+        atom:supports midi:MidiEvent , time:Position ;
         lv2:index 0 ; lv2:symbol "midi_in" ; lv2:name "MIDI in" ;
     ] , [
         a lv2:OutputPort , lv2:AudioPort ;
@@ -60,6 +61,12 @@ NOTE = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 for k in range(27):
     n = 53 + k
     ports.append(("key_%02d" % k, "Key %s%d" % (NOTE[n % 12], n // 12 - 1), "0", "0", "127", "lv2:portProperty lv2:integer , %s ;" % OFF))
+# Clock (fm1player_lv2.c C_CLOCK): the MIDI clock the firmware gets. Three scale points: zynthian shows it as a selector.
+#   Off: none; Transport (default): 24-ppqn clock, Start / Stop / Continue / Song Position made from the host's
+#   time:Position; MIDI in: the clock messages of the MIDI input, passed on (in the other two they are dropped)
+ports.append(("clock", "Clock", "1", "0", "2", "lv2:portProperty lv2:integer , lv2:enumeration ;\n"
+              "        lv2:scalePoint [ rdfs:label \"Off\" ; rdf:value 0 ] , [ rdfs:label \"Transport\" ; rdf:value 1 ] ,\n"
+              "            [ rdfs:label \"MIDI in\" ; rdf:value 2 ] ;"))
 out = HEAD % (minor, micro)
 for i, (s, n, d, lo, hi, extra) in enumerate(ports):
     out += " , [\n        a lv2:InputPort , lv2:ControlPort ;\n        lv2:index %d ; lv2:symbol \"%s\" ; lv2:name \"%s\" ;\n        lv2:default %s ; lv2:minimum %s ; lv2:maximum %s ;\n%s    ]" % (3 + i, s, n, d, lo, hi, ("        " + extra + "\n") if extra else "")
