@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Ronald Summers and contributors
 # Builds FM1Player with the firmwares you choose: downloads each firmware from its own repository (at the commit pinned in
-# build_cores.sh / build_extra_cores.sh), builds it as a core, then the plugin bundle. The Firmware port lists exactly the
+# firmware-sources.txt; FM1_NO_FETCH=1: no download, the trees are already at its paths), builds it as a core, then the
+# plugin bundle. The Firmware port lists exactly the
 # cores built here.
 #   sh build.sh                      all nine
 #   sh build.sh zen1 grimm           only those

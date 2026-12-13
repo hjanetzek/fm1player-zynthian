@@ -10,19 +10,18 @@
 #   sh build_cores.sh choralroot fmini     only those
 #   sh build_cores.sh myid=felucca_web/core_myid.cmake:cores-submodule-name    any other FM1VST core
 # Needs: git cmake build-essential python3 python3-pil python3-fonttools   (apt install ...)
-# On musl (Alpine): libucontext-dev (linked automatically), and a Pillow with raqm (PyPI's wheel; Alpine's py3-pillow lacks it)
+# On musl (Alpine): libucontext-dev (linked automatically), and a Pillow with raqm: Alpine's py3-pillow rebuilt with
+# libraqm-dev (raqm support; the stock package lacks it)
+# The sources: FM1VST and each firmware at the commits pinned in firmware-sources.txt (tools/fetch_sources.sh).
 # FM1VST_SRC=/path uses an existing FM1VST checkout instead of cloning one next to this script.
+# FM1_NO_FETCH=1: no git: the trees are already in place (firmware-sources.txt's paths), e.g. from source archives.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=${FM1VST_SRC:-$HERE/fm1vst-src}
 BLD=$HERE/cores-build
-FM1VST_COMMIT=177e27a7643284833f06b37435faf7a611ecf065     # pinned: the commit these recipes were tested against
-if [ ! -d "$SRC/.git" ]; then
-    mkdir -p "$SRC"; git -C "$SRC" init -q; git -C "$SRC" remote add origin https://github.com/Quixotic7/FM1VST
-    git -C "$SRC" fetch -q --depth 1 origin "$FM1VST_COMMIT"; git -C "$SRC" checkout -q -f FETCH_HEAD
-fi
+sh "$HERE/tools/fetch_sources.sh" fm1vst
 [ $# -gt 0 ] || set -- choralroot coralflower felucca fmini grimm
-CMAKES=""; SUBS=""
+CMAKES=""; SUBS=""; PINNED=""
 for a in "$@"; do
     case "$a" in
         choralroot)  C=choralroot/core_choralroot.cmake; S=ChoralRootFM1 ;;
@@ -33,11 +32,14 @@ for a in "$@"; do
         *=*:*)       C=${a#*=}; C=${C%%:*}; S=${a##*:} ;;
         *) echo "unknown core $a"; exit 1 ;;
     esac
-    CMAKES="$CMAKES;$C"; SUBS="$SUBS cores/$S"
+    CMAKES="$CMAKES;$C"
+    case "$a" in *=*) SUBS="$SUBS cores/$S" ;; *) PINNED="$PINNED $a" ;; esac
     # the glue folder's other cores are not built here, but a family's .cmake may read a shared submodule
 done
-# the firmware sources: shallow submodules, and each firmware's own submodules (Felucca-Engines)
-for s in $SUBS; do
+# the firmware sources at their pinned commits (with their own submodules: Felucca-Engines); any other FM1VST core:
+# its submodule as FM1VST records it
+[ -z "$PINNED" ] || sh "$HERE/tools/fetch_sources.sh" $PINNED
+[ -n "${FM1_NO_FETCH:-}" ] || for s in $SUBS; do
     (cd "$SRC" && GIT_LFS_SKIP_SMUDGE=1 git submodule update --init --depth 1 "$s")
     (cd "$SRC/$s" && [ -f .gitmodules ] && GIT_LFS_SKIP_SMUDGE=1 git submodule update --init --depth 1 --recursive || true)
 done
@@ -62,7 +64,16 @@ old = '    target_link_options(${id}_core PRIVATE -Wl,-exported_symbol,_fm1core_
 new = ('    if(APPLE)\n        target_link_options(${id}_core PRIVATE -Wl,-exported_symbol,_fm1core_get)\n'
        '    else()\n        target_link_options(${id}_core PRIVATE -Wl,--version-script=${FM1_CORE_MAP})\n    endif()')
 assert old in s, "FM1Cores.cmake changed upstream: the link line was not found"
-open(p, "w").write(s.replace(old, new))
+s = s.replace(old, new)
+# the core's commit: FM1_COMMIT_<id> (from firmware-sources.txt) when given, so a tree without git data has one too
+old = '    execute_process(COMMAND git -C ${src} rev-parse HEAD'
+assert old in s, "FM1Cores.cmake changed upstream: the commit lookup was not found"
+s = s.replace(old, '    if(DEFINED FM1_COMMIT_${id})\n        set(commit "${FM1_COMMIT_${id}}")\n        set(_rc 0)\n    else()\n'
+              '    execute_process(COMMAND git -C ${src} rev-parse HEAD', 1)
+old = 'ERROR_QUIET RESULT_VARIABLE _rc)\n'
+i = s.index(old, s.index('if(DEFINED FM1_COMMIT_${id})')) + len(old)
+s = s[:i] + '    endif()\n' + s[i:]
+open(p, "w").write(s)
 EOT
 cat > "$BLD/CMakeLists.txt" <<'EOT'
 cmake_minimum_required(VERSION 3.22)
@@ -83,7 +94,12 @@ UCTX=""
 if [ -z "${FM1_NO_UCONTEXT:-}" ] && { ldd --version 2>&1 | grep -qi musl; }; then
     UCTX="-Wl,--no-as-needed -lucontext"
 fi
-cmake -S "$BLD" -B "$BLD/b" -DCMAKE_BUILD_TYPE=Release -DCR_PYTHON="$(command -v python3)" \
+# each pinned core's commit (FM1Cores.cmake would ask git, which a tree from an archive has not)
+COMMITS=""
+for a in $PINNED; do
+    COMMITS="$COMMITS -DFM1_COMMIT_$a=$(awk -v c="$a" '$1 == c { print $4; exit }' "$HERE/firmware-sources.txt")"
+done
+cmake -S "$BLD" -B "$BLD/b" -DCMAKE_BUILD_TYPE=Release -DCR_PYTHON="$(command -v python3)" $COMMITS \
       "-DCORES=${CMAKES#;}" "-DCMAKE_C_FLAGS=-I$BLD/shim" "-DCMAKE_CXX_FLAGS=-I$BLD/shim" \
       "-DCMAKE_SHARED_LINKER_FLAGS=${LDFLAGS:-} $UCTX" "-DCMAKE_MODULE_LINKER_FLAGS=${LDFLAGS:-} $UCTX"
 TARGETS=""

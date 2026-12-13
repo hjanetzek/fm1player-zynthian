@@ -1,0 +1,20 @@
+# The firmware sources FM1Player's cores are built from, pinned: one git tree per line.
+#   core  path  repository  commit
+# core: the firmware (build.sh --list) the tree belongs to; its first line is the firmware itself (that commit is the
+# core's commit), further lines are its submodules (path inside it). fm1vst: FM1VST, the core recipes of the first five.
+# path: where build_cores.sh / build_extra_cores.sh expect the tree (relative to this repository).
+# Read by tools/fetch_sources.sh (the build scripts' downloads) and tools/firmware_sources.sh (SOURCES.txt).
+# Packagers: put each tree (e.g. an archive of the repository at the commit) at its path, then FM1_NO_FETCH=1 sh build.sh
+fm1vst        fm1vst-src                                 https://github.com/Quixotic7/FM1VST              177e27a7643284833f06b37435faf7a611ecf065
+choralroot    fm1vst-src/cores/ChoralRootFM1             https://github.com/Quixotic7/ChoralRootFM1.git   7d97982a7db3dad2da456a3e4d4478548b6571d9
+coralflower   fm1vst-src/cores/CoralFlower               https://github.com/FicusFicusov/CoralFlower      b5ceb997be330c8a420958eb8f4e0f4b3ca084c2
+felucca       fm1vst-src/cores/Felucca                   https://github.com/hugelton/Felucca.git          a53ecf428c29c780108fd70a31b71a32a6b5c313
+felucca       fm1vst-src/cores/Felucca/firmware/engines  https://github.com/hugelton/Felucca-Engines.git  c46e0086f69bdc26df1cd144dca9e683cc4531dd
+fmini         fm1vst-src/cores/fmini-1                   https://github.com/ruppert/fmini-1               ab0f5c83d9c3b8cf10fd2f9ef3dc760a06c3abb3
+fmini         fm1vst-src/cores/fmini-1/firmware/engines  https://github.com/hugelton/Felucca-Engines.git  c46e0086f69bdc26df1cd144dca9e683cc4531dd
+grimm         fm1vst-src/cores/grimm                     https://github.com/GRiMMBIENT/grimm              815ca6be81d973445851238dbaf12b4536d1e6d8
+echofield     extra-src/echofield                        https://github.com/Philip-Bos/echofield-fm1      0047107189fe335c389cdbf878c764c632bc3d02
+echofield     extra-src/echofield/base                   https://github.com/charlesvestal/fm1-base        35a034849a5551be08e5c7de45295295fb6abb74
+mutabledreams extra-src/mutabledreams                    https://github.com/kidbee85-beep/mutable-dreams  faf56b957b42998dbf12b4b20c58f5ba93f62d58
+vector37      extra-src/vector37                         https://github.com/genkigenki/Vector37           08742a4198f99e2db2846b00b70ed6808239c447
+zen1          extra-src/zen1                             https://github.com/aceyprime/zen-1               ec9295233ea64ddac224b58b4d07216706c1b8ee
