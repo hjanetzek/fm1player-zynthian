@@ -267,18 +267,91 @@ typedef const fm1core_t *(*fm1core_get_fn)(uint32_t abi_version);
  *   int fm1core_boot_option(const char *key, const char *value)
  *       an option for the next power-on, set before init: 1 taken, 0 an unknown key, -1 a bad value (unchanged).
  *       fm1emu: "mhz" = "60".."1000", the emulated chip's clock (default 360; the plugin offers Auto 240 320 360 480
- *       640: plugin/EmuClock.h) */
+ *       640: plugin/EmuClock.h)
+ *   uint32_t fm1core_labels_epoch(void)
+ *   const char *fm1core_label(int32_t which)
+ *       live panel labels (docs/DYNAMIC-LABELS.md): what each control does now (SHIFT held, a page, a mode), over the
+ *       static button_names. The epoch moves (any change, wraps past 0) whenever any label changed; 0 = no live
+ *       labels (yet): hosts draw as without the symbols. which: FM1CORE_LBL_* (FIZZ's 49 slots, its SysEx LABELS).
+ *       A label: 0..10 upper case printable ASCII characters; "" = the control has no job now (drawn blank or
+ *       dimmed); NULL = not given (the host's own: button_names, then the printed name). Valid until the next call
+ *       into the core: hosts copy it. A host reads the epoch after frame() (or at its UI rate) and all 49 labels
+ *       when it moved
+ *   uint32_t fm1core_audio_out_info(void)
+ *   void fm1core_audio_out(int16_t *buf, uint32_t frames)
+ *       more output channels (aout1, RemoteFM1's docs/RFM1-FORMAT.md section 9; fm1-base's usb_audio_channels): info
+ *       says how many the core gives in all, 4, 6, 8 or 10 (anything else: the master alone), valid after init.
+ *       Channels 1 and 2 are always audio()'s stereo; the core's own are 3..N. A host that takes them calls
+ *       fm1core_audio_out right before each audio(), with the same frames: buf holds frames frames of N - 2 int16
+ *       (channels 3..N, the next frame N - 2 on), zeroed by the host; the core adds its channels into it during that
+ *       audio(), at the master's scale (32767: full scale). A host that does not call it: the core skips the work */
+/* ---- FANTASY CFWs built natively (docs/VIRTUAL-CARTS.md; optional module symbols, no ABI change). A host that
+ * finds fm1core_fantasy treats the core as a Fantasy CFW: it shows the badge, gives it the shared folder and, where
+ * it has one, its live input.
+ *   const char *fm1core_fantasy(void)
+ *       the manifest's fields, one static line: "needs=fs1;wants=ain1;folders=audio:r,data:rw" (fm1_add_rfm1
+ *       VIRTUAL's NEEDS, WANTS and FOLDERS; core-glue/common/rfm1_host.c). Callable before init (a probe)
+ *   void fm1core_fs_root(const char *utf8_root)
+ *       the shared RemoteFM1 folder (absolute host path, UTF-8) that rfm1_host.h's requests are served from; NULL or
+ *       "": none (requests fail with FS_ENOFOLDER). Any thread, any time (the file API locks itself); every call
+ *       moves rfm1_fs_changed() (a "reload folder"), and NULL also stops the API's IO thread: a host calls
+ *       fm1core_fs_root(NULL) before it unloads the module (engine/cores.cpp does)
+ *   void fm1core_audio_in(const int16_t *stereo, uint32_t frames)
+ *   void fm1core_audio_in_info(uint32_t state, uint32_t latency_frames)
+ *       live input (ain1, VIRTUAL-CARTS.md 8): info when the state (0 none, 1 live) or the round trip at 44.1 kHz
+ *       changes, then audio_in right before each audio() with the same frames, interleaved stereo int16 at 44100 */
+#define FM1CORE_FANTASY_SYMBOL "fm1core_fantasy"
+#define FM1CORE_FS_ROOT_SYMBOL "fm1core_fs_root"
+#define FM1CORE_AUDIO_IN_SYMBOL "fm1core_audio_in"
+#define FM1CORE_AUDIO_IN_INFO_SYMBOL "fm1core_audio_in_info"
+typedef const char *(*fm1core_fantasy_fn)(void);
+typedef void (*fm1core_fs_root_fn)(const char *utf8_root);
+typedef void (*fm1core_audio_in_fn)(const int16_t *stereo, uint32_t frames);
+typedef void (*fm1core_audio_in_info_fn)(uint32_t state, uint32_t latency_frames);
+
 #define FM1CORE_LATENCY_SYMBOL "fm1core_latency_frames"
 #define FM1CORE_BOOT_OPTION_SYMBOL "fm1core_boot_option"
+#define FM1CORE_LABELS_EPOCH_SYMBOL "fm1core_labels_epoch"
+#define FM1CORE_LABEL_SYMBOL "fm1core_label"
+#define FM1CORE_AUDIO_OUT_INFO_SYMBOL "fm1core_audio_out_info"
+#define FM1CORE_AUDIO_OUT_SYMBOL "fm1core_audio_out"
+#define FM1CORE_AUDIO_OUT_MAX 10u   /* the most channels in all (the master and 8 more) */
+#define FM1CORE_LBL_KNOB0 0     /* + FM1P_E_* (SELECT ALGO PRESETS K1..K4 MASTER) */
+#define FM1CORE_LBL_BTN0 8      /* + FM1P_B_* */
+#define FM1CORE_LBL_WHITE0 22   /* + 0..15: the white keys W1..W16 (F3 G3 A3 B3 C4 .. G5) */
+#define FM1CORE_LBL_BLACK0 38   /* + 0..10: the black keys B1..B11 (F#3 .. F#5) */
+#define FM1CORE_LBL_N 49
+#define FM1CORE_LBL_LEN 11      /* 10 characters + NUL */
 typedef uint32_t (*fm1core_latency_fn)(void);
 typedef int (*fm1core_boot_option_fn)(const char *key, const char *value);
+typedef uint32_t (*fm1core_labels_epoch_fn)(void);
+typedef const char *(*fm1core_label_fn)(int32_t which);
+typedef uint32_t (*fm1core_audio_out_info_fn)(void);
+typedef void (*fm1core_audio_out_fn)(int16_t *buf, uint32_t frames);
 
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(_WIN32)
+/* (a core module is a DLL: its entry and optional symbols are exported; a host's declaration is harmless) */
+#define FM1CORE_EXPORT __declspec(dllexport)
+#elif defined(__GNUC__) || defined(__clang__)
 #define FM1CORE_EXPORT __attribute__((visibility("default")))
 #else
 #define FM1CORE_EXPORT
 #endif
 FM1CORE_EXPORT const fm1core_t *fm1core_get(uint32_t abi_version);
+#if defined(_WIN32)
+/* (Windows: a DLL exports what is marked, so the optional symbols are declared exported here; a core that defines
+ * one after including this header exports it, as the macOS link's exported_symbol list does) */
+FM1CORE_EXPORT uint32_t fm1core_latency_frames(void);
+FM1CORE_EXPORT int fm1core_boot_option(const char *key, const char *value);
+FM1CORE_EXPORT uint32_t fm1core_labels_epoch(void);
+FM1CORE_EXPORT const char *fm1core_label(int32_t which);
+FM1CORE_EXPORT uint32_t fm1core_audio_out_info(void);
+FM1CORE_EXPORT void fm1core_audio_out(int16_t *buf, uint32_t frames);
+FM1CORE_EXPORT const char *fm1core_fantasy(void);
+FM1CORE_EXPORT void fm1core_fs_root(const char *utf8_root);
+FM1CORE_EXPORT void fm1core_audio_in(const int16_t *stereo, uint32_t frames);
+FM1CORE_EXPORT void fm1core_audio_in_info(uint32_t state, uint32_t latency_frames);
+#endif
 
 #ifdef __cplusplus
 }

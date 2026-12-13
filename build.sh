@@ -11,21 +11,18 @@
 # Needs: git build-essential cmake python3 python3-pil python3-fonttools lv2-dev   (apt install ...)
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
-VST="choralroot coralflower felucca fmini grimm frodhes ghoulbox jiant minitone obervave skiff"
-EXTRA="echofield mightyarp mutabledreams vector37 zen1"
-if [ "$1" = "--list" ]; then echo $VST $EXTRA; exit 0; fi
-[ $# -gt 0 ] || set -- $VST $EXTRA
-V=""; E=""
+ALL="choralroot coralflower felucca fmini grimm frodhes ghoulbox jiant minitone obervave skiff echofield mightyarp
+     mutabledreams vector37 zen1"
+if [ "$1" = "--list" ]; then echo $ALL; exit 0; fi
+[ $# -gt 0 ] || set -- $ALL
+V=""
 for a in "$@"; do
-    case " $VST " in *" $a "*) V="$V $a"; continue ;; esac
-    case " $EXTRA " in *" $a "*) E="$E $a"; continue ;; esac
+    case " $(echo $ALL) " in *" $a "*) V="$V $a"; continue ;; esac
     echo "unknown firmware '$a' (sh build.sh --list)"; exit 1
 done
 cd "$HERE"
 mkdir -p cores; rm -f cores/*.fm1core               # (the bundle offers what is built now, and nothing left over)
-[ -z "$V" ] || sh build_cores.sh $V
-[ -z "$E" ] || sh build_extra_cores.sh $E
-rm -f cores/*.shim.o
+sh build_cores.sh $V
 make bundle
 echo
-echo "Built: build/fm1player.lv2  (firmwares:$V$E)"
+echo "Built: build/fm1player.lv2  (firmwares:$V)"

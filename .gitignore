@@ -3,7 +3,6 @@
 /cores/
 /cores-build/
 /fm1vst-src/
-/extra-src/
 *.so
 *.o
 /test/harness

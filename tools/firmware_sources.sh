@@ -4,7 +4,7 @@
 #   sh tools/firmware_sources.sh SOURCES_TXT [TARBALL.tar.xz]
 # SOURCES_TXT: each firmware source tree of the cores in ./cores (all of them if none is built yet), with its repository
 # and commit, from firmware-sources.txt: no git trees needed (packagers build from archives). TARBALL: those trees, as
-# build.sh put them (fm1vst-src/, extra-src/), without their git data. The build scripts (and the patches they apply)
+# build.sh put them (fm1vst-src/), without their git data. The build scripts (and the patches they apply)
 # are this repository's own sources.
 set -e
 HERE=$(cd "$(dirname "$0")/.." && pwd)

@@ -2,27 +2,30 @@
 #   core  path  repository  commit
 # core: the firmware (build.sh --list) the tree belongs to; its first line is the firmware itself (that commit is the
 # core's commit), further lines are its submodules (path inside it). fm1vst: FM1VST, the core recipes of the cores under fm1vst-src/.
-# path: where build_cores.sh / build_extra_cores.sh expect the tree (relative to this repository).
+# path: where build_cores.sh expects the tree (relative to this repository).
 # Read by tools/fetch_sources.sh (the build scripts' downloads) and tools/firmware_sources.sh (SOURCES.txt).
 # Packagers: put each tree (e.g. an archive of the repository at the commit) at its path, then FM1_NO_FETCH=1 sh build.sh
-fm1vst        fm1vst-src                                 https://github.com/Quixotic7/FM1VST              177e27a7643284833f06b37435faf7a611ecf065
-choralroot    fm1vst-src/cores/ChoralRootFM1             https://github.com/Quixotic7/ChoralRootFM1.git   7d97982a7db3dad2da456a3e4d4478548b6571d9
-coralflower   fm1vst-src/cores/CoralFlower               https://github.com/FicusFicusov/CoralFlower      b5ceb997be330c8a420958eb8f4e0f4b3ca084c2
-felucca       fm1vst-src/cores/Felucca                   https://github.com/hugelton/Felucca.git          a53ecf428c29c780108fd70a31b71a32a6b5c313
-felucca       fm1vst-src/cores/Felucca/firmware/engines  https://github.com/hugelton/Felucca-Engines.git  c46e0086f69bdc26df1cd144dca9e683cc4531dd
-fmini         fm1vst-src/cores/fmini-1                   https://github.com/ruppert/fmini-1               ab0f5c83d9c3b8cf10fd2f9ef3dc760a06c3abb3
+fm1vst        fm1vst-src                                 https://github.com/Quixotic7/FM1VST              43705192adf9b882b44ff0fdf2e6d95670820b25
+choralroot    fm1vst-src/cores/ChoralRootFM1             https://github.com/Quixotic7/ChoralRootFM1.git   47a2d8048fb43b35a667135836bce46da7310ad9
+coralflower   fm1vst-src/cores/CoralFlower               https://github.com/FicusFicusov/CoralFlower      46790b943bdb5e4143212d83dc495c832eefdbb8
+felucca       fm1vst-src/cores/Felucca                   https://github.com/hugelton/Felucca.git          a099e112dafc1654127ad5c9e560257dd0d31159
+felucca       fm1vst-src/cores/Felucca/firmware/bsp      https://github.com/hugelton/felucca-bsp.git      9670b5d34082700d0a7413eb6264abe1756c0ece
+felucca       fm1vst-src/cores/Felucca/firmware/engines  https://github.com/hugelton/Felucca-Engines.git  9a304aac5b2c29b14f38b8c7777f2dea5531bb92
+fmini         fm1vst-src/cores/fmini-1                   https://github.com/ruppert/fmini-1               02f5c53b09e85c132fba01132935218a5a737cff
 fmini         fm1vst-src/cores/fmini-1/firmware/engines  https://github.com/hugelton/Felucca-Engines.git  c46e0086f69bdc26df1cd144dca9e683cc4531dd
-grimm         fm1vst-src/cores/grimm                     https://github.com/GRiMMBIENT/grimm              815ca6be81d973445851238dbaf12b4536d1e6d8
+grimm         fm1vst-src/cores/grimm                     https://github.com/GRiMMBIENT/grimm              2f516c3de64ca6fe433d2b8d9a37134f9489e8a1
 frodhes       fm1vst-src/cores/frodhes                   https://github.com/leonardoMirabal/frodhes.git   c82f71edf343551b9d8f9b794c9724ac45099ac3
-ghoulbox      fm1vst-src/cores/ghoulbox-fm1-dungeon-synth https://github.com/jasonpersinger/ghoulbox-fm1-dungeon-synth 71ac3f87e0a33b08831f11a89fbd6012de8024ce
-jiant         fm1vst-src/cores/JIANT                     https://github.com/juanjiant-bit/JIANT           0912abb2f0c71cd26252d441dc74f3cdf825e6fb
-minitone      fm1vst-src/cores/Mini-Tone                 https://github.com/eldontyrellcorp/Mini-Tone     5e5d09c52f8aed2cf6688c8d23a25dd91532a261
-obervave      fm1vst-src/cores/obervave                  https://github.com/zvenson/obervave.git          7e1ccf9ca9e96a14a961e48ea8fe6efa907422df
-skiff         fm1vst-src/cores/skiff                     https://github.com/illuminus5/skiff              c01fa1ed619266d770ea6552b153612e1b77d0a9
-echofield     extra-src/echofield                        https://github.com/Philip-Bos/echofield-fm1      0047107189fe335c389cdbf878c764c632bc3d02
-echofield     extra-src/echofield/base                   https://github.com/charlesvestal/fm1-base        35a034849a5551be08e5c7de45295295fb6abb74
-mightyarp     extra-src/mightyarp                        https://github.com/NickCulbertson/FM1-Mighty-Arp e2ea08111c80bef6e51b28c03493e8c3d0ef6f1e
-mightyarp     extra-src/mightyarp/base                   https://github.com/charlesvestal/fm1-base        b0976f295ccaeaf77a8053a5a785a9cc21f5345f
-mutabledreams extra-src/mutabledreams                    https://github.com/kidbee85-beep/mutable-dreams  faf56b957b42998dbf12b4b20c58f5ba93f62d58
-vector37      extra-src/vector37                         https://github.com/genkigenki/Vector37           08742a4198f99e2db2846b00b70ed6808239c447
-zen1          extra-src/zen1                             https://github.com/aceyprime/zen-1               ec9295233ea64ddac224b58b4d07216706c1b8ee
+ghoulbox      fm1vst-src/cores/ghoulbox-fm1-dungeon-synth https://github.com/jasonpersinger/ghoulbox-fm1-dungeon-synth 3b61f24384bcbe32b95c49c8e898c6a56ad92758
+jiant         fm1vst-src/cores/JIANT                     https://github.com/juanjiant-bit/JIANT           5db7ffcd2185030ca776404c990c58f2ed54f822
+minitone      fm1vst-src/cores/Mini-Tone                 https://github.com/eldontyrellcorp/Mini-Tone     6803c6c29e3402fcc0c4af7c2050df987d9b66b5
+obervave      fm1vst-src/cores/obervave                  https://github.com/zvenson/obervave.git          59e2b13d4814e62b77c77c8c7950454c93ef38ae
+skiff         fm1vst-src/cores/skiff                     https://github.com/illuminus5/skiff              392c1dfab4d8d2700e0d24f1ef61cc071d2529ab
+echofield     fm1vst-src/cores/echofield-fm1             https://github.com/Philip-Bos/echofield-fm1      31ef0a0d43b837918f4cacd907aed2b917e3f90b
+echofield     fm1vst-src/cores/echofield-fm1/base        https://github.com/charlesvestal/fm1-base        35a034849a5551be08e5c7de45295295fb6abb74
+echofield     fm1vst-src/cores/echofield-fm1/base/bsp    https://github.com/hugelton/felucca-bsp          41a6e86d921f842243bd01a48111832f7e55b4e2
+mightyarp     fm1vst-src/cores/FM1-Mighty-Arp            https://github.com/NickCulbertson/FM1-Mighty-Arp 1283d872b3fd3e88b701b9f53fa9cd4db4c24162
+mightyarp     fm1vst-src/cores/FM1-Mighty-Arp/base       https://github.com/charlesvestal/fm1-base        b0976f295ccaeaf77a8053a5a785a9cc21f5345f
+mightyarp     fm1vst-src/cores/FM1-Mighty-Arp/base/bsp   https://github.com/hugelton/felucca-bsp          5b0879bfadc69a17dbebb917fb6b86d516f19c44
+mutabledreams fm1vst-src/cores/mutable-dreams            https://github.com/kidbee85-beep/mutable-dreams  ad083fd5ea5907646b953834255b4c72c27fee3e
+vector37      fm1vst-src/cores/Vector37                  https://github.com/genkigenki/Vector37           08742a4198f99e2db2846b00b70ed6808239c447
+zen1          fm1vst-src/cores/zen-1                     https://github.com/aceyprime/zen-1               ec9295233ea64ddac224b58b4d07216706c1b8ee
