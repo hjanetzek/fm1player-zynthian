@@ -19,6 +19,16 @@ CFLAGS  += -fPIC -fvisibility=hidden -std=gnu11 -Wall -Wextra -Wno-unused-parame
 fm1player.so: fm1player_lv2.c fm1core.h fm1player.map
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -shared -Wl,--version-script=fm1player.map -o $@ fm1player_lv2.c -ldl -lm -lpthread
 
+# the measuring build (fm1burst.h, test/core_burst.c): how far each firmware's worker falls behind real time
+#   make burst                fm1player-burst.so (-DFM1_BURST_STATS) and test/core_burst; see test/core_burst.c
+fm1player-burst.so: fm1player_lv2.c fm1core.h fm1burst.h fm1player.map
+	sed 's/fm1player_debug;/fm1player_debug; fm1player_burst;/' fm1player.map > fm1player-burst.map
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DFM1_BURST_STATS $(LDFLAGS) -shared -Wl,--version-script=fm1player-burst.map -o $@ fm1player_lv2.c -ldl -lm -lpthread
+	rm -f fm1player-burst.map
+
+burst: fm1player-burst.so test/core_burst.c fm1burst.h
+	$(CC) -O2 -std=gnu99 -Wall -I. -I$(LV2_INC) -o test/core_burst test/core_burst.c -ldl -lm -lpthread
+
 bundle: fm1player.so manifest.ttl gen_ttl.py VERSION firmware-sources.txt
 	rm -rf build/fm1player.lv2 && mkdir -p build/fm1player.lv2/cores
 	cp fm1player.so manifest.ttl build/fm1player.lv2/
@@ -47,7 +57,7 @@ test-widget: bundle
 	python3 -m pytest -q test/test_device_widget.py
 
 clean:
-	rm -f fm1player.so test/harness test/test_knobs test/test_panel test/test_clock test/test_cores test/mock_core.so
+	rm -f fm1player.so fm1player-burst.so test/core_burst test/harness test/test_knobs test/test_panel test/test_clock test/test_cores test/mock_core.so
 	rm -rf build
 
-.PHONY: bundle test test-widget clean
+.PHONY: bundle burst test test-widget clean

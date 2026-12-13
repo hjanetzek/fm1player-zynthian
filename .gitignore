@@ -16,3 +16,4 @@ test/test_panel
 test/test_clock
 test/core_clock
 test/test_cores
+/test/core_burst
