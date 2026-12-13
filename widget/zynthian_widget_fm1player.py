@@ -11,6 +11,13 @@ DEVICE: the panel laid out like the unit, the screen embedded (an integer scale 
 the pixels stay sharp). SCREEN: the screen as large as fits, the knobs and buttons beside it, keys
 from a MIDI keyboard (Notes as keys). The SCREEN / DEVICE button switches.
 
+PARAMS (a firmware's own URI, e.g. urn:fm1player:felucca, whose parameters are ports p_*): pages of
+sections, one section per port group (the device's pages: Envelope, LFO, Engine ..), the groups packed
+into pages of at most eight controls; the tabs (and up / down) pick the page, DEVICE goes back. The
+controllers follow the firmware (its panel, its patches); the engine-dependent slots (p_e1..p_e8) are
+labelled with the firmware's own names and value names from the params block in the shared memory.
+Nothing here is specific to one firmware: any URI with p_* ports and groups gets its pages.
+
 The plugin publishes its screen and a panel block (LEDs, what is held, knob turns, the firmware's
 button names and knob captions) to /dev/shm/fm1player_<pid of its host process>; this module reads
 it (FM1Shm, written from the format in ZYNTHIAN-DEVELOPERS.md). The controls drive the plugin's
@@ -44,6 +51,8 @@ except Exception:
 SHM_PATH = "/dev/shm/fm1player_{}"
 SHM_MAGIC = 0x31504D46          # "FMP1"
 PB_MAGIC = 0x42504D46           # "FMPB"
+PP_MAGIC = 0x52504D46           # "FMPR": the params block, after the panel block (header bit 1)
+PP_SIZE, PP_SLOTS, PP_SLOT, PP_META0, PP_METASZ = 16384, 160, 64, 32 + 160 * 64, 328
 HEADER = 32
 NKEY, NBTN = 27, 14
 BUTTONS = ["FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+"]
@@ -78,6 +87,43 @@ class Panel:
         self.boots = struct.unpack_from("<I", raw, 492)[0]
 
 
+class Params:
+    """The params block, decoded (version 1): each slot's value and the firmware's text (by symbol),
+    the META slots' names, ranges and value names; empty without one"""
+
+    def __init__(self, raw=None):
+        self.epoch, self.ready, self.slots, self.meta = 0, False, {}, {}
+        if raw is None:
+            return
+        _, _, _, self.epoch, n, nmeta, _, flags = struct.unpack_from("<8I", raw, 0)
+        self.ready = bool(flags & 1)
+        order = []
+        for i in range(min(n, PP_SLOTS)):
+            o = 32 + PP_SLOT * i
+            sym = _cstr(raw[o + 4:o + 36])
+            order.append(sym)
+            self.slots[sym] = (struct.unpack_from("<i", raw, o)[0], _cstr(raw[o + 36:o + 64]))
+        for m in range(min(nmeta, 8)):
+            o = PP_META0 + PP_METASZ * m
+            slot, fl, nn = struct.unpack_from("<HBB", raw, o)
+            lo, hi = struct.unpack_from("<ii", raw, o + 4)
+            if slot < len(order):
+                self.meta[order[slot]] = {"name": _cstr(raw[o + 12:o + 36]), "min": lo, "max": hi,
+                                          "names": [_cstr(raw[o + 36 + 12 * k:o + 48 + 12 * k]) for k in range(nn)]}
+
+    def text(self, sym, value):
+        """The firmware's text for the slot's value, if the block has that value"""
+        v = self.slots.get(sym)
+        if v is not None and v[0] == int(round(value)) and v[1]:
+            return v[1]
+        m = self.meta.get(sym)
+        if m and m["names"] and m["min"] <= int(round(value)) <= m["max"]:
+            k = int(round(value)) - m["min"]
+            if k < len(m["names"]):
+                return m["names"][k]
+        return None
+
+
 class FM1Shm:
     """Maps /dev/shm/fm1player_<pid> and reads consistent copies: the screen (RGB888) and the panel"""
 
@@ -89,6 +135,7 @@ class FM1Shm:
         self.seq = None
         self.frame = None       # (data, w, h, seq)
         self.panel = Panel()
+        self.params = Params()
 
     def close(self):
         for f in (lambda: self.mm.close(), lambda: os.close(self.fd)):
@@ -104,7 +151,7 @@ class FM1Shm:
         if pid != self.pid:
             self.close()
             self.pid, self.t_try = pid, 0.0
-            self.frame, self.panel = None, Panel()
+            self.frame, self.panel, self.params = None, Panel(), Params()
         if self.mm is not None or pid is None or now - self.t_try < 1.0:
             return self.mm is not None
         self.t_try = now
@@ -131,18 +178,24 @@ class FM1Shm:
             if w < 1 or h < 1 or HEADER + n > len(mm):
                 return False
             data = mm[HEADER:HEADER + n]
-            raw = None
+            raw = rawp = None
             off = HEADER + n
             if feat & 1 and off + 512 <= len(mm):
                 raw = mm[off:off + 512]
+            if feat & 2 and off + 512 + PP_SIZE <= len(mm):
+                rawp = mm[off + 512:off + 512 + PP_SIZE]
             if struct.unpack_from("<I", mm, 8)[0] != seq:
                 return False        # written meanwhile: the next poll takes it
             if raw is not None:
                 pm, pv = struct.unpack_from("<II", raw, 0)
                 raw = raw if pm == PB_MAGIC and pv == 1 else None
+            if rawp is not None:
+                pm, pv = struct.unpack_from("<II", rawp, 0)
+                rawp = rawp if pm == PP_MAGIC and pv == 1 else None
             self.seq = seq
             self.frame = (data, w, h, seq)
             self.panel = Panel(raw)
+            self.params = Params(rawp)
             return True
         except Exception:
             return False
@@ -190,14 +243,17 @@ if _ok:
         title = "FM1PLAYER"
         nav = zw.Nav(updown=None, leftright="group", keep_group=("fw",))
         margin = 2
-        mode = zw.state(0, count=2)         # 0 DEVICE, 1 SCREEN
+        mode = zw.state(0, count=2)         # 0 DEVICE, 1 SCREEN, 2 PARAMS (a firmware's URI: p_* ports)
+        page = zw.state(0)                  # the PARAMS page
+        labels = zw.state(0)                # moves when the params block's names changed (a rebuild)
         fw = zw.state("")                   # the running firmware's id (labels, guards)
         left_out = ["btn_*"]                # (the tap buttons are for zynthian's own pages)
-        optional = ["presets"] + [f"key_{k:02d}" for k in range(NKEY)] + ["hold_" + bsym(b) for b in BUTTONS]
+        optional = ["presets", "p_*"] + [f"key_{k:02d}" for k in range(NKEY)] + ["hold_" + bsym(b) for b in BUTTONS]
 
         def __init__(self):
             self.shm = FM1Shm()
             self.boots = None
+            self.pp_epoch = None
 
         # the shared memory: the image's source (polled at its fps), the panel with it
 
@@ -210,7 +266,19 @@ if _ok:
                 self.boots = pb.boots
                 if pb.fw_id and pb.fw_id != self.fw:
                     self.fw = pb.fw_id
+                pe = self.shm.params.epoch if self.shm.params.meta else None
+                if pe != self.pp_epoch:
+                    self.pp_epoch = pe
+                    if self.mode == 2:
+                        self.labels += 1    # (the engine's names on the PARAMS page)
             return self.shm.frame
+
+        def poll(self):
+            """The shared memory, read once a tick while the PARAMS page shows no screen (called from the
+            DEVICE button's lit state, which the runtime evaluates every tick)"""
+            if self.mode == 2:
+                self.frame()
+            return False
 
         @property
         def pb(self):
@@ -252,6 +320,10 @@ if _ok:
             items = [zw.Label(self.fw_name(), role="text", size=0.45, align="center"), zw.NativeButton("Z"), zw.Toggle("notes", label="MIDI KEYS"),
                      zw.Button("HOLD", on=lambda: self.latch_armed or bool(self.latched()), accent="warning",
                                on_tap=self.hold), zw.Button(mode_label, on_tap=self.toggle_mode)]
+            if self.pages():                # a firmware's URI: its parameter pages
+                ws = [0.3, 0.1, 0.16, 0.14, 0.15, 0.15]
+                items[0] = zw.Label(self.fw_name(), role="text", size=0.4, align="center")
+                items.append(zw.Button("PARAMS", on_tap=self.to_params))
             for it, f in zip(items, ws):
                 cw = (w - gap * (len(ws) - 1)) * f
                 out.append(zw.Place(it, cx, y, cw, h))
@@ -259,9 +331,80 @@ if _ok:
             return out
 
         def build(self):
+            if self.mode == 2 and self.pages():
+                return self.params_mode()
             if self.mode == 0:
                 return self.device()
             return self.screen_mode()
+
+        # PARAMS: the firmware's parameter ports (p_*), a section per port group, pages of at most PAGE_MAX
+
+        PAGE_MAX = 8
+        SHORT = {"Envelope": "ENV", "Arpeggiator": "ARP", "Modulation": "MOD", "Engine": "ENGINE"}
+
+        def _group(self, z):
+            g = getattr(z, "group_name", None) or getattr(z, "group_symbol", None) or "Parameters"
+            if g.startswith("g_"):
+                g = g[2:].replace("_", " ").title()
+            return g
+
+        def pages(self):
+            """[(tab, [(group, [syms])])]: the p_* controllers by group, groups in their order, packed"""
+            proc = self.processor
+            ctrls = getattr(proc, "controllers_dict", None) or {}
+            groups = {}
+            for sym, z in ctrls.items():
+                if sym.startswith("p_") and not sym.endswith(("_val", "_min", "_max", "_set")):
+                    groups.setdefault(self._group(z), []).append(sym)
+            pages, cur, n = [], [], 0
+            for g, syms in groups.items():
+                if cur and n + len(syms) > self.PAGE_MAX:
+                    pages.append(cur)
+                    cur, n = [], 0
+                cur.append((g, syms))
+                n += len(syms)
+            if cur:
+                pages.append(cur)
+            return [(self.SHORT.get(p[0][0], p[0][0]).upper()[:7], p) for p in pages]
+
+        def p_label(self, sym):
+            m = self.shm.params.meta.get(sym)
+            if m and m["name"]:
+                return m["name"]
+            z = self.zctrl(sym)
+            return getattr(z, "short_name", None) or getattr(z, "name", None) or sym
+
+        def p_fmt(self, value, zctrl):
+            t = self.shm.params.text(getattr(zctrl, "symbol", ""), value)
+            if t is not None:
+                return t
+            return str(int(round(value)))
+
+        def p_control(self, sym):
+            z = self.zctrl(sym)
+            label = self.p_label(sym)
+            ticks = getattr(z, "ticks", None) if z is not None else None
+            if ticks and len(ticks) <= 4:
+                return zw.auto(sym, label=label)          # a selector (or a toggle)
+            return zw.Fader(sym, label=label, fmt=self.p_fmt, steps=list(ticks) if ticks else None)
+
+        def params_mode(self):
+            pages = self.pages()
+            p = self.page % len(pages)
+            _, groups = pages[p]
+            head = zw.Row(zw.TabBar([t for t, _ in pages], bind="page", weight=12),
+                          zw.Button("DEVICE", on=self.poll, on_tap=self.to_device, weight=2),
+                          zw.NativeButton("Z", weight=1), weight=1)
+            body = zw.Row(*(zw.Section(g.upper(), *(self.p_control(s) for s in syms), weight=max(1, len(syms)))
+                            for g, syms in groups), weight=7)
+            return zw.Column(head, body)
+
+        def to_device(self):
+            self.mode = 0
+
+        def to_params(self):
+            self.frame()
+            self.mode = 2
 
         def device(self):
             # reference 1000 x 600 (1280 x 800: 1.28; the 380 screen is 486 px: 2x, sharp; 1920 x 1200: 3x)
@@ -326,7 +469,7 @@ if _ok:
                 self.latch_arm(True)
 
         def toggle_mode(self):
-            self.mode = 1 - self.mode
+            self.mode = 1 if self.mode == 0 else 0
 
         def _held_by_latch(self, sym):
             return sym in self.latched()
@@ -358,9 +501,15 @@ if _ok:
             return True
 
         def cuia_arrow_up(self, params=None):
+            if self.mode == 2:
+                self.page = (self.page - 1) % max(1, len(self.pages()))
+                return True
             return self._turn_select(-1)
 
         def cuia_arrow_down(self, params=None):
+            if self.mode == 2:
+                self.page = (self.page + 1) % max(1, len(self.pages()))
+                return True
             return self._turn_select(1)
 
     zynthian_widget_fm1player = zw.export(FM1Player)
