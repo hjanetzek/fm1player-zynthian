@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Copyright (C) 2026 Ronald Summers and contributors */
-/* A mock firmware core for test_knobs.c and test_panel.c: reports which panel role each turned knob reached (/tmp/kb/log),
+/* A mock firmware core for test_knobs.c, test_panel.c and test_clock.c: reports which panel role each turned knob reached (/tmp/kb/log),
+ * logs every USB-MIDI packet midi_in() gets with the device ms it reaches the firmware at (/tmp/kb/midi.log: "ms packet",
+ * the ms of the tick that follows),
  * logs every change of the held keys / buttons with the device ms and the key velocities (/tmp/kb/panel.log), and lights
  * its LEDs from a fixed pattern (led[col][line] = 1 + 4 col + line, PLAY green 77) through a keymap of its own, so a test
  * can check the plugin's panel block. Its buttons are wired in reverse (btn_id[label] = 13 - label). */
@@ -20,9 +22,11 @@ static void m_init(int demo)
         cp.led[i / FM1P_NLINE][i % FM1P_NLINE] = (uint8_t)(1 + i);
     cp.led_play_green = 77;
 }
+static uint32_t next_ms;                                  /* the device ms of the next tick: what a packet given now is seen at */
 static void m_tick(uint32_t ms)
 {
     static uint32_t pb;
+    next_ms = ms + 1u;
     int e;
     uint32_t b;
     (void)ms;
@@ -73,7 +77,13 @@ static uint32_t m_epoch(void) { return 1; }
 static int32_t m_knob(int role) { return role == FM1P_E_K1 ? 0 : role == FM1P_E_K2 ? 2 : -1; }
 static void m_nop(void) {}
 static void m_audio(int16_t *s, uint32_t n) { memset(s, 0, n * 4u); }
-static int m_midi_in(uint32_t p) { (void)p; return 1; }
+static int m_midi_in(uint32_t p)
+{
+    static FILE *f;
+    if (!f) f = fopen("/tmp/kb/midi.log", "a");
+    if (f) { fprintf(f, "%u %08x\n", next_ms, p); fflush(f); }
+    return 1;
+}
 static int m_out(uint32_t *p) { (void)p; return 0; }
 static void m_stats(uint32_t *a, uint32_t *b) { if (a) *a = 0; if (b) *b = 0; }
 static void m_info(char *b, uint32_t n) { snprintf(b, n, "mock"); }

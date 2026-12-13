@@ -58,12 +58,20 @@ enum {
 static const uint8_t fp_enc_role[6] = {FM1P_E_SELECT, FM1P_E_ALGO, FM1P_E_K1, FM1P_E_K2, FM1P_E_K3, FM1P_E_K4};   /* Zynthian shows 4 controls a page: Level, Notes, Select, Algorithm; then the 4 knobs */
 
 /* ---------------------------------------------------- host -> worker queue --- */
-typedef struct { uint8_t kind; uint8_t a; int32_t v; } fp_cmd_t;
+/* Each command carries its due time: the device sample (counted as fp_aw counts them, across power-ons) at which it is to
+ * reach the firmware. run() gives an event at frame f of its cycle the due time fp_ar + f * ratio + FP_LAT (fp_ar: the
+ * device sample run() plays at frame 0), and the worker applies it before the device ms in which that sample falls. So
+ * every event reaches the firmware FP_LAT after it was played, to the device ms: the latency is fixed and the jitter at
+ * most 1 ms, where before it was a period and the worker's bursts. FP_LAT is the most the worker can run ahead of fp_ar
+ * (AR_TARGET, plus the 128-frame block and the ms that can follow it) plus a margin: an event is never due before the
+ * worker has run past it. */
+typedef struct { uint8_t kind; uint8_t a; int32_t v; uint32_t due; } fp_cmd_t;
 enum { K_MIDI, K_ENC, K_BTN, K_MASTER, K_KEY, K_ALLOFF, K_HOLD, K_KEYP, K_PRESET };
 #define CQ 1024u
 #define FP_STEP_MS 30u                                   /* device ms between track steps, and the default for a firmware not listed in fp_start */
 static fp_cmd_t fp_q[CQ];
 static uint32_t fp_qw, fp_qr;                            /* single producer (audio), single consumer (worker) */
+static uint32_t fp_due;                                  /* the due time fp_push gives (set by run() per event) */
 static void fp_push(uint8_t kind, uint8_t a, int32_t v)
 {
     uint32_t w = __atomic_load_n(&fp_qw, __ATOMIC_RELAXED), r = __atomic_load_n(&fp_qr, __ATOMIC_ACQUIRE);
@@ -72,12 +80,15 @@ static void fp_push(uint8_t kind, uint8_t a, int32_t v)
     fp_q[w % CQ].kind = kind;
     fp_q[w % CQ].a = a;
     fp_q[w % CQ].v = v;
+    fp_q[w % CQ].due = fp_due;
     __atomic_store_n(&fp_qw, w + 1u, __ATOMIC_RELEASE);
 }
 
 /* ------------------------------------------------------------- audio ring --- */
 #define AR 8192u
 #define AR_TARGET 1536u                                  /* frames kept ahead (35 ms) */
+#define FP_LAT (AR_TARGET + 2u * FM1P_BLOCK + 3u * 45u)    /* device samples from an event to the firmware (42.6 ms) */
+static volatile uint32_t fp_late;                        /* commands that reached the firmware after their device ms (the test) */
 static float fp_ar_l[AR], fp_ar_r[AR];
 static uint32_t fp_aw, fp_ar;                            /* worker writes, audio reads */
 static volatile uint32_t fp_underruns;
@@ -298,6 +309,7 @@ typedef struct {
     const fm1core_t *c;
     char flash_path[800];
     uint32_t ms, last_frame;                             /* the device clock (Device::run_ms) */
+    uint32_t base;                                       /* the device sample (fp_aw's count) of ms 0: due times -> ms */
     uint64_t frames_done;
     uint32_t keys_midi, keys_port;                       /* panel keys held through MIDI (Notes as keys) / the key ports */
     uint32_t btn_held, btn_release[FM1P_NB];             /* buttons (FM1P_B_* bits) held by a tap port, until btn_release */
@@ -442,6 +454,7 @@ static int fp_dev_open(fp_dev_t *d, int idx)
     d->c->panel->ready = 2;                              /* simulated time, before init */
     d->c->panel->master = fp_master;
     d->c->init(0);
+    d->base = __atomic_load_n(&fp_aw, __ATOMIC_RELAXED);
     d->saved_dirty = d->c->flash_dirty ? d->c->flash_dirty() : 0;
     fp_loaded = idx;
     return 1;
@@ -688,9 +701,17 @@ static void *fp_worker(void *arg)
         }
         if (d.c && fill < AR_TARGET) {
             uint32_t i;
+            /* the commands due by this device ms (the sample it starts at), in the order they came */
+            const uint32_t now = d.base + (uint32_t)((uint64_t)d.ms * FM1P_FS / 1000u);
             while (__atomic_load_n(&fp_qr, __ATOMIC_RELAXED) != __atomic_load_n(&fp_qw, __ATOMIC_ACQUIRE)) {
                 uint32_t r = __atomic_load_n(&fp_qr, __ATOMIC_RELAXED);
-                fp_do(&d, &fp_q[r % CQ]);
+                const fp_cmd_t *c = &fp_q[r % CQ];
+                int32_t early = (int32_t)(c->due - now);
+                if (early > 0)
+                    break;
+                if (early < -(int32_t)(FM1P_FS / 1000u) && d.ms > 0u)
+                    fp_late++;
+                fp_do(&d, c);
                 __atomic_store_n(&fp_qr, r + 1u, __ATOMIC_RELEASE);
             }
             if (d.btn_held) {
@@ -745,6 +766,7 @@ typedef struct {
     double t;
     float pl, pr, nl, nr;
     int primed;
+    uint32_t rd, last_due;                               /* fp_ar as run() began; the last due time given */
     char bundle[600];
 } fp_t;
 
@@ -814,6 +836,7 @@ static LV2_Handle fp_instantiate(const LV2_Descriptor *d, double rate, const cha
     z->t_int = z->map->map(z->map->handle, LV2_ATOM__Int);
     z->t_str = z->map->map(z->map->handle, LV2_ATOM__String);
     z->ratio = 44100.0 / (rate > 1000.0 ? rate : 44100.0);
+    z->last_due = fp_due = __atomic_load_n(&fp_ar, __ATOMIC_RELAXED);
     fp_instances = 1;
     fp_want = -1;
     fp_shm_open();
@@ -905,14 +928,28 @@ static void fp_controls(fp_t *z)
     z->have_last = 1;
 }
 
+/* the due time of what run() queues for frame f of this cycle (see fp_cmd_t); never before what it queued last, so the
+ * queue stays in order (fp_ar stands still in an underrun) */
+static void fp_due_at(fp_t *z, uint32_t f)
+{
+    uint32_t due = z->rd + (uint32_t)lrint((double)f * z->ratio) + FP_LAT;
+    if ((int32_t)(due - z->last_due) < 0)
+        due = z->last_due;
+    z->last_due = fp_due = due;
+}
+
 static void fp_run_cb(LV2_Handle h, uint32_t n)
 {
     fp_t *z = (fp_t *)h;
     uint32_t o;
+    z->rd = __atomic_load_n(&fp_ar, __ATOMIC_ACQUIRE);
+    fp_due_at(z, 0);
     fp_controls(z);
     if (z->in) {
         LV2_ATOM_SEQUENCE_FOREACH(z->in, ev)
         {
+            uint32_t f = ev->time.frames < 0 ? 0u : ev->time.frames > (int64_t)n ? n : (uint32_t)ev->time.frames;
+            fp_due_at(z, f);
             if (ev->body.type == z->midi_ev)
                 fp_midi(z, (const uint8_t *)(ev + 1), ev->body.size);
         }
@@ -1029,5 +1066,6 @@ LV2_SYMBOL_EXPORT int fm1player_debug(int what)
     if (what == 2) return (int)fp_underruns;
     if (what == 3) return fp_loaded;
     if (what == 4) return fp_ncores;
+    if (what == 5) return (int)fp_late;
     return -999;
 }
