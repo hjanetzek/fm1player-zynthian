@@ -139,7 +139,7 @@ fetch each pinned commit (`tools/fetch_sources.sh`) unless the tree is already a
 The firmware and its patch are a **bank** and a **preset** (one bank per firmware; LV2 state, so snapshots keep them).
 Changing the firmware saves the old core's flash and powers the new one on (a second or two of silence).
 
-The controls on Zynthian's pages: Level, Notes as keys, Select, Algorithm, Knob 1..4, the 14 buttons (Btn FX .. OCT+) and Clock (below).
+The controls on Zynthian's pages: Level, Notes as keys, Select, Algorithm, Knob 1..4, the 14 buttons (Btn FX .. OCT+), Clock and Latency (below).
 
 - **Notes as keys**: off (default): MIDI goes to the firmware's own MIDI input, as on the unit over USB (its NOTES IN setting
   decides what notes do). On: notes 53..79 (F3..G5) press the panel's 27 keys with their velocity.
@@ -199,13 +199,32 @@ None of the nine handles Song Position: after a jump in the song they continue f
 beginning lines them up again. The plugin sets no setting where it could only be reached by navigating the panel (Mutable
 Dreams) or not at all through MIDI (CoralFlower, ChoralRoot).
 
+### Latency
+
+The `latency` port (Latency: Safe / Low, default Safe; a selector on Zynthian's pages, kept in snapshots) chooses who runs
+the firmware:
+
+- **Safe**: a worker thread runs it about 35 ms ahead of the audio, in a ring that absorbs the firmware's bursts (a screen
+  redraw can take several ms of one device ms). What you play reaches the firmware a fixed 42.6 ms later.
+- **Low**: the audio thread runs it, each period the device milliseconds that fall due (as FM1VST's own engine does).
+  What you play reaches the firmware 7.8 ms later, still at its exact place in the period, so the Clock keeps its timing.
+  A period whose firmware work does not fit is an xrun: no fallback, you hear it. The screen, the flash saves and the
+  loading of a firmware stay on the worker thread. Switching is safe at any time (a short jump in the sound).
+
+Measured on a Chromebook Duet (MT8183, 256 frames at 48 kHz, zynthian with 12 chains running), 2.5 min of playing, preset
+changes, knob turns and the sequencer per firmware: in Low, ChoralRoot, CoralFlower, Felucca, FMini, GR!MM, Echofield,
+Mutable Dreams and Vector37 had no late period (GR!MM and Mutable Dreams use up to ~85 % of a period, so with busier
+chains they may not fit); ZEN-1 had 13 (its preset and scene changes redraw for up to 10 ms): keep it on Safe. The seven
+newer firmwares are not measured yet.
+
 ## Limits
 
 - One instance per process (cores keep their state in C globals). Zynthian runs each chain's plugin in its own process, so
   several chains work, each with its own firmware.
 - Zynthian's controllers are the fixed ports above; FM1VST's per-firmware parameter maps (named, absolute values) are not exposed.
 - A firmware may legitimately show an empty screen (ChoralRoot's chord view with nothing held is black).
-- The audio ring keeps about 35 ms ahead; events reach the firmware a fixed 42.6 ms late (not reported as plugin latency).
+- Latency Safe: the audio ring keeps about 35 ms ahead; events reach the firmware a fixed 42.6 ms late (Low: 7.8 ms, see
+  Latency). Not reported as plugin latency.
 - The firmware's MIDI output (what the unit sends to a computer) is not forwarded.
 - Echofield, Mighty Arp and Mutable Dreams run their fm1-base browser emulator natively, Vector37 its FM-1 panel simulation (its author
   calls the FM-1 mode experimental) and ZEN-1 its firmware app behind a small platform layer. For these three a saved

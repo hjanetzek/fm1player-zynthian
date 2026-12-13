@@ -74,6 +74,20 @@ code)</td><td>not set by the plugin</td></tr>
 <p>None of them uses Song Position: after a jump in the song they play on from where they were. Stop and start from
 the beginning lines them up again.</p>
 
+<h2>Latency</h2>
+<p>The <b>Latency</b> control (on zynthian's controller pages) chooses who runs the firmware:</p>
+<ul>
+<li><b>Safe</b> (default): a helper thread runs it about 35 ms ahead, which absorbs the firmware's slow moments (screen
+redraws). What you play is heard 42.6 ms later.</li>
+<li><b>Low</b>: zynthian's audio thread runs it, as a synth plugin is usually run. What you play reaches the firmware 7.8
+ms later, still exactly in time, so the Clock keeps working. If the firmware needs more time than one audio cycle has,
+you hear a crackle (an xrun): then go back to Safe. Switching is fine at any time (a short jump in the sound).</li>
+</ul>
+<p>On a Chromebook Duet (256 frames at 48 kHz) Low played without a dropout for ChoralRoot, CoralFlower, Felucca,
+FMini, GR!MM, Echofield, Mutable Dreams and Vector37 (GR!MM and Mutable Dreams use most of the cycle: with many busy
+chains they may crackle). ZEN-1 crackles in Low when it changes presets or scenes: keep it on Safe. The newer firmwares
+are not measured yet.</p>
+
 <h2>Tips</h2>
 <ul>
 <li>Sounds and settings saved by a firmware are kept in its own memory file, one per firmware
