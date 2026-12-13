@@ -13,7 +13,8 @@ from a MIDI keyboard (Notes as keys). The SCREEN / DEVICE button switches.
 
 PARAMS (a firmware's own URI, e.g. urn:fm1player:felucca, whose parameters are ports p_*): pages of
 sections, one section per port group (the device's pages: Envelope, LFO, Engine ..), the groups packed
-into pages of at most eight controls; the tabs (and up / down) pick the page, DEVICE goes back. The
+into pages of at most eight controls; the tabs (and up / down) pick the page, DEVICE or SCREEN go back.
+Picking one of zynthian's own pages of those controllers shows their PARAMS page. The
 controllers follow the firmware (its panel, its patches); the engine-dependent slots (p_e1..p_e8) are
 labelled with the firmware's own names and value names from the params block in the shared memory.
 Nothing here is specific to one firmware: any URI with p_* ports and groups gets its pages.
@@ -241,14 +242,33 @@ if _ok:
 
     class FM1Player(zw.Widget):
         title = "FM1PLAYER"
-        nav = zw.Nav(updown=None, leftright="group", keep_group=("fw",))
+        # (updown: the views, for the runtime's search when zynthian's own page is picked: a PARAMS page of
+        # that page's controllers is shown; the arrows themselves are handled below)
+        nav = zw.Nav(updown="view", leftright="group", keep_group=("fw",))
         margin = 2
-        mode = zw.state(0, count=2)         # 0 DEVICE, 1 SCREEN, 2 PARAMS (a firmware's URI: p_* ports)
-        page = zw.state(0)                  # the PARAMS page
+        PAGES_MAX = 22
+        view = zw.state(0, count=2 + PAGES_MAX)   # 0 DEVICE, 1 SCREEN, 2 + k the PARAMS page k (p_* ports)
         labels = zw.state(0)                # moves when the params block's names changed (a rebuild)
         fw = zw.state("")                   # the running firmware's id (labels, guards)
         left_out = ["btn_*"]                # (the tap buttons are for zynthian's own pages)
         optional = ["presets", "p_*"] + [f"key_{k:02d}" for k in range(NKEY)] + ["hold_" + bsym(b) for b in BUTTONS]
+
+        @property
+        def mode(self):
+            """0 DEVICE, 1 SCREEN, 2 PARAMS"""
+            return min(2, self.view)
+
+        @mode.setter
+        def mode(self, m):
+            self.view = m if m < 2 else 2 + self.page
+
+        @property
+        def page(self):
+            return max(0, self.view - 2)
+
+        @page.setter
+        def page(self, k):
+            self.view = 2 + k
 
         def __init__(self):
             self.shm = FM1Shm()
@@ -331,8 +351,10 @@ if _ok:
             return out
 
         def build(self):
-            if self.mode == 2 and self.pages():
-                return self.params_mode()
+            if self.view >= 2:
+                if self.view - 2 < len(self.pages()):
+                    return self.params_mode()
+                return self.device()                # (a page that isn't there: the runtime's search)
             if self.mode == 0:
                 return self.device()
             return self.screen_mode()
@@ -390,17 +412,18 @@ if _ok:
 
         def params_mode(self):
             pages = self.pages()
-            p = self.page % len(pages)
+            p = min(self.page, len(pages) - 1)
             _, groups = pages[p]
-            head = zw.Row(zw.TabBar([t for t, _ in pages], bind="page", weight=12),
-                          zw.Button("DEVICE", on=self.poll, on_tap=self.to_device, weight=2),
-                          zw.NativeButton("Z", weight=1), weight=1)
+            # (the tabs are the views: DEVICE, SCREEN, then the pages; the poll rides on Z's lit state)
+            head = zw.Row(zw.TabBar(["DEVICE", "SCREEN"] + [t for t, _ in pages], bind="view", weight=14),
+                          zw.Button("Z", on=self.poll, on_tap=self.collapse, accent="host", weight=1), weight=1)
             body = zw.Row(*(zw.Section(g.upper(), *(self.p_control(s) for s in syms), weight=max(1, len(syms)))
                             for g, syms in groups), weight=7)
             return zw.Column(head, body)
 
         def to_device(self):
             self.mode = 0
+
 
         def to_params(self):
             self.frame()

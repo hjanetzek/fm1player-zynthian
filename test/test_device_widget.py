@@ -317,3 +317,20 @@ def test_generic_uri_has_no_params(panel):
     rt, host, p, shm = panel
     assert rt.w.pages() == []
     assert not any(n.kind == "button" and n.props.get("label") == "PARAMS" for n in rt.nodes)
+
+
+def test_zynthians_page_pick_shows_its_params_page(felucca):
+    rt, host, p, shm = felucca
+    w = rt.w
+    ctl = host.control
+    # (the fake host's pages: four controllers each, in port order: one of LFO's controllers only)
+    i = next(k for k, t in enumerate(ctl.titles)
+             if all(getattr(z, "group_symbol", "") == "g_lfo" for z in p.get_ctrl_screen(t)))
+    ctl.select(i)
+    settle(rt, host)
+    tabs = [t for t, _ in w.pages()]
+    assert w.mode == 2 and tabs[w.page] == "LFO"
+    assert set(z.symbol for z in p.get_ctrl_screen(ctl.titles[i])) & set(rt.groups[rt.group])
+    # the tabs: DEVICE, SCREEN, then the pages, bound to the view
+    tb = next(n for n in rt.nodes if n.kind == "tabbar")
+    assert tb.props["tabs"][:3] == ["DEVICE", "SCREEN", "PART"] and rt.states[tb.id]["cur"] == w.view
