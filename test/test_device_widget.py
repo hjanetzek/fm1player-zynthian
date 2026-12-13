@@ -202,3 +202,118 @@ def test_arrows_groups_and_modes(panel):
     rt.tick()
     assert rt.w.mode == 1 and any(n.kind == "image" for n in rt.nodes)
     assert not any(n.props.get("sym", "").startswith("key_") for n in rt.nodes)
+
+
+# ---- the PARAMS pages (a firmware's URI: urn:fm1player:felucca, fm1params.h) ------------------------------------------
+
+TTL_FELUCCA = os.path.join(ROOT, "build", "fm1player.lv2", "fm1player_felucca.ttl")
+
+
+def params_block(slots, meta, epoch=1):
+    """A params block as fm1params.h writes it: slots [(sym, value, text)], meta {slot index: (name, lo, hi, names)}"""
+    b = bytearray(W.PP_SIZE)
+    struct.pack_into("<8I", b, 0, W.PP_MAGIC, 1, W.PP_SIZE, epoch, len(slots), len(meta), 1, 1)
+    for i, (sym, v, text) in enumerate(slots):
+        o = 32 + W.PP_SLOT * i
+        struct.pack_into("<i", b, o, v)
+        b[o + 4:o + 4 + len(sym)] = sym.encode()
+        b[o + 36:o + 36 + len(text)] = text.encode()
+    for m, (slot, (name, lo, hi, names)) in enumerate(sorted(meta.items())):
+        o = W.PP_META0 + W.PP_METASZ * m
+        struct.pack_into("<HBBii", b, o, slot, 1 if names else 0, len(names), lo, hi)
+        b[o + 12:o + 12 + len(name)] = name.encode()
+        for k, n in enumerate(names):
+            b[o + 36 + 12 * k:o + 36 + 12 * k + len(n)] = n.encode()
+    return bytes(b)
+
+
+class FakeShmParams(FakeShm):
+    """FakeShm with the params block (header bit 1)"""
+
+    def __init__(self, path, slots, meta):
+        self.slots, self.meta, self.epoch = slots, meta, 1
+        super().__init__(path)
+
+    def write(self, **kw):
+        super().write(**kw)
+        with open(self.path, "r+b") as f:
+            hdr = bytearray(f.read(32))
+            struct.pack_into("<I", hdr, 20, 3)
+            f.seek(0)
+            f.write(hdr)
+            f.seek(0, 2)
+            f.write(params_block(self.slots, self.meta, self.epoch))
+
+
+@pytest.fixture
+def felucca(tmp_path, monkeypatch):
+    if not os.path.exists(TTL_FELUCCA):
+        pytest.skip("no build/fm1player.lv2/fm1player_felucca.ttl: make bundle with cores/felucca.fm1core first")
+    monkeypatch.setattr(W, "SHM_PATH", str(tmp_path / "fm1player_{}"))
+    ports = T.ttl_ports(TTL_FELUCCA)
+    syms = [q["symbol"] for q in ports if not q["out"]]
+    pidx = [s for s in syms if s.startswith("p_")]
+    slots = [(s, 0, "") for s in pidx]
+    e1 = pidx.index("p_e1")
+    slots[e1] = ("p_e1", 2, "TRI")
+    shm = FakeShmParams(str(tmp_path / "fm1player_4243"), slots,
+                        {e1: ("E1 WAVE", 0, 6, ["SAW", "SQR", "TRI", "SIN", "PWM", "SYNC", "SUB"])})
+    p = T.processor_from_ports("FM1Player Felucca", ports)
+    for q in ports:                         # the port groups, as zynthian's zctrls have them
+        if not q["out"] and q.get("group"):
+            p.controllers_dict[q["symbol"]].group_symbol = p.controllers_dict[q["symbol"]].group_name = q["group"]
+    p.engine.proc = types.SimpleNamespace(pid=4243)
+    rt, host = T.instance(W.FM1Player, p, size=(800, 400))
+    rt.tick()
+    return rt, host, p, shm
+
+
+def test_params_pages_from_the_groups(felucca):
+    rt, host, p, shm = felucca
+    w = rt.w
+    assert any(n.kind == "button" and n.props.get("label") == "PARAMS" for n in rt.nodes)
+    tabs = [t for t, _ in w.pages()]
+    assert tabs[:3] == ["PART", "SENDS", "ENV"] or tabs[:3] == ["PART", "ENV", "ENGINE"]
+    assert "ENGINE" in tabs and all(len(t) <= 7 for t in tabs)
+    for _, groups in w.pages():             # at most eight controls a page, every p_ input on one
+        assert sum(len(s) for _, s in groups) <= w.PAGE_MAX
+    shown = [s for _, groups in w.pages() for _, syms in groups for s in syms]
+    assert sorted(shown) == sorted(s for s in p.controllers_dict if s.startswith("p_"))
+    assert shown[0] == "p_part"
+    w.to_params()
+    settle(rt, host)
+    assert w.mode == 2
+    assert any(n.kind == "tabbar" for n in rt.nodes)
+    assert node(rt, "p_part").kind in ("selector", "auto")
+    assert rt.cuia("arrow_down") and w.page == 1
+    assert rt.cuia("arrow_up") and rt.cuia("arrow_up") and w.page == len(tabs) - 1      # wraps
+    w.to_device()
+    settle(rt, host)
+    assert w.mode == 0 and any(n.kind == "image" for n in rt.nodes)
+
+
+def test_engine_slots_named_by_the_firmware(felucca):
+    rt, host, p, shm = felucca
+    w = rt.w
+    w.to_params()
+    w.page = [t for t, _ in w.pages()].index("ENGINE")
+    settle(rt, host)
+    e1 = node(rt, "p_e1")
+    assert e1.props["label"] == "E1 WAVE"
+    p.controllers_dict["p_e1"].value = 2
+    assert w.p_fmt(2, p.controllers_dict["p_e1"]) == "TRI"            # the firmware's text for the value
+    assert w.p_fmt(5, p.controllers_dict["p_e1"]) == "SYNC"           # another value: the value names
+    # another engine: new names, the page built again
+    e1i = [s for s, _, _ in shm.slots].index("p_e1")
+    shm.meta = {e1i: ("E1 ALG", 0, 32, [])}
+    shm.epoch = 2
+    shm.slots[e1i] = ("p_e1", 0, "1")
+    shm.write()
+    settle(rt, host)
+    assert node(rt, "p_e1").props["label"] == "E1 ALG"
+
+
+def test_generic_uri_has_no_params(panel):
+    rt, host, p, shm = panel
+    assert rt.w.pages() == []
+    assert not any(n.kind == "button" and n.props.get("label") == "PARAMS" for n in rt.nodes)
