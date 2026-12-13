@@ -6,8 +6,9 @@ Copyright (C) 2026 Ronald Summers and contributors. GPL-3.0-only (LICENSE, NOTIC
 
 An LV2 instrument (`urn:fm1player:lv2`) that plays the firmwares of the M-VAVE FM-1 (an open-hardware-style 27-key FM
 synth with a 240 x 240 screen) as loadable modules, and a Zynthian widget that shows the running firmware's own screen.
-The firmware cores are built from their authors' repositories (nine are supported: ChoralRoot, CoralFlower, Felucca,
-FMini, GR!MM, Echofield, Mutable Dreams, Vector37, ZEN-1); a bank (LV2 state) selects one, and it can be changed while
+The firmware cores are built from their authors' repositories (sixteen are supported: ChoralRoot, CoralFlower, Felucca,
+FMini, GR!MM, Frodhes, GHOULBOX, JIANT FM, Mini-Tone, OberVave, Skiff, Echofield, Mighty Arp, Mutable Dreams, Vector37,
+ZEN-1; README.md lists each one's authors and licence); a bank (LV2 state) selects one, and it can be changed while
 playing.
 
 ## What is in the package
@@ -20,10 +21,10 @@ playing.
 | `build.sh`, `build_cores.sh`, `build_extra_cores.sh`, `webcore/`, `zen1core/` | download the firmwares at pinned commits and build each as a `*.fm1core` module; the adapters are small C shims |
 | `firmware-sources.txt` | the pins (`core path repository commit` per source tree and submodule): what the build scripts fetch (`tools/fetch_sources.sh`), what `SOURCES.txt` lists; with `FM1_NO_FETCH=1` the scripts use trees already at those paths, no git (packagers: README, "For packagers") |
 | `fm1core.h` | FM1VST's core interface (ABI 5 / 6), unchanged |
-| `test/` | a host harness (loads the .so as an LV2 host would, plays and switches firmwares, checks audio and the published screen) and a widget test |
+| `test/` | a host harness (loads the .so as an LV2 host would, plays and switches firmwares, checks audio and the published screen), a pass over every core (`test_cores.c`: boots, screen, a note sounds; prints each one's CPU cost) and the widget tests |
 
 No firmware source and no binaries are in the source tree. The CI releases of zynthian/fm1player (installed by the
-zynthian package) do contain the nine built cores, with their corresponding source (`fm1player-firmware-sources.tar.xz`
+zynthian package) do contain the built cores, with their corresponding source (`fm1player-firmware-sources.tar.xz`
 in each release, `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
 
 ## How it works
@@ -53,7 +54,7 @@ in each release, `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
 ## Licensing, for an image
 
 Every firmware stays under its own licence (NOTICE lists them; all are GPL-3.0-only or GPL-compatible: MIT, MPL-2.0,
-Apache-2.0, CC0, SIL OFL fonts). A built core is GPL-3.0-only as a whole, which Zynthian's GPL-2.0-or-later code can be
+Apache-2.0, BSD, GPL-2.0-or-later, CC0, SIL OFL fonts). A built core is GPL-3.0-only as a whole, which Zynthian's GPL-2.0-or-later code can be
 combined with. If an image ships built cores, it becomes the distributor of them: carry the source (or a written offer), the
 licence texts and the notices for each firmware that is included. The firmware trees contain them (LICENSE, LICENSING.md,
 LICENSES/). Trademarks (FM-1, Felucca, Mutable Instruments, DX7) are their owners'.
@@ -80,10 +81,13 @@ LICENSES/). Trademarks (FM-1, Felucca, Mutable Instruments, DX7) are their owner
 
 ## What has and has not been tested
 
-- On a real Zynthian (Raspberry Pi 4, aarch64, Debian trixie): the plugin and widget, built on the device, with all nine
-  firmwares; reported working by the author.
-- On x86-64 Linux: the host harness (all nine cores in one clean build: screen, audio, live firmware switching, no NaNs, few
-  underruns) and a probe of each core.
+- On a real Zynthian (Raspberry Pi 4, aarch64, Debian trixie): the plugin and widget, built on the device, with the first
+  nine firmwares; reported working by the author. Frodhes, GHOULBOX, JIANT FM, Mini-Tone, OberVave, Skiff and Mighty Arp
+  are tested on x86-64 only so far (below).
+- On x86-64 Linux: the host harness (all sixteen cores in one clean build: screen, audio, live firmware switching, no NaNs,
+  few underruns) and `test_cores` (each core boots, publishes its screen and sounds). CPU per core while two notes play, on
+  a Ryzen Threadripper 3960X (one core = 100 %): 1 to 2 % for most, JIANT FM 3 %, ZEN-1 4 %; expect several times that on a
+  Pi 4.
 - Clock and event timing: `test/test_clock.c` (mock core, in `make test`); `test/core_clock.c` runs a real core with the
   plugin's clock packets (Felucca and FMini follow 120 -> 150 BPM; Echofield locks on). Not yet tried in a zynthian chain
   with zynseq playing.

@@ -26,8 +26,36 @@ its complete corresponding source and these notices under its licence.
   fmini          Quixotic7/FM1VST, cores/fmini-1                 GPL-3.0-only (Felucca-based)
   grimm          Quixotic7/FM1VST, cores/grimm                   GPL-3.0-only; with Apache-2.0 (msfa), MIT (DaisySP,
                                                                  Rings) and CC0 parts; a modified Dinghy (zvenson)
+  frodhes        Quixotic7/FM1VST, cores/frodhes                 GPL-3.0-only; Leonardo Mirabal, on Dinghy (zvenson)
+                                                                 and Felucca's platform; Inter Tight and Terminus
+                                                                 fonts (SIL OFL 1.1)
+  ghoulbox       Quixotic7/FM1VST, cores/ghoulbox-fm1-dungeon-synth
+                                                                 GPL-3.0-only (Felucca-based; Jason Persinger); MIT
+                                                                 (DaisySP, Rings), Apache-2.0 (msfa) parts; CC0
+                                                                 samples (VSCO-2 CE, VCSL); SIL OFL 1.1 fonts
+                                                                 (VT323, Pirata One, Inter Tight)
+  jiant          Quixotic7/FM1VST, cores/JIANT                   GPL-3.0-only (Felucca-based; juanjiant-bit);
+                                                                 Apache-2.0 (msfa); BSD-2-Clause (CMU Pronouncing
+                                                                 Dictionary subset); SIL OFL 1.1 fonts
+  minitone       Quixotic7/FM1VST, cores/Mini-Tone               GPL-3.0-only (Felucca-based; Stephane Schmitz);
+                                                                 GPL-2.0-or-later (reSID); MIT (Braids, DaisySP,
+                                                                 Rings, Fukiai), Apache-2.0 (msfa); CC0 samples;
+                                                                 SIL OFL 1.1 fonts. Its repository lacks the MIT and
+                                                                 Apache texts: FM1VST supplies them, in
+                                                                 core-glue/felucca_web/licences/minitone/
+  obervave       Quixotic7/FM1VST, cores/obervave                GPL-3.0-only; zvenson, on Dinghy and Felucca's
+                                                                 platform; Terminus font (SIL OFL 1.1)
+  skiff          Quixotic7/FM1VST, cores/skiff                   GPL-3.0-only (Felucca-based; illuminus5; DRUM-X from
+                                                                 JIANT FM); MIT (DaisySP, Rings, fm1-clk320-probe,
+                                                                 Fukiai), Apache-2.0 (msfa); CC0 samples; SIL OFL 1.1
+                                                                 fonts. SLICE's BREAK and FUNK loops were generated
+                                                                 with the YuE2 music model (assets/breaks/
+                                                                 ATTRIBUTION.txt) and are part of Skiff, GPL-3.0-only
   echofield      Philip-Bos/echofield-fm1                        MIT (app); MPL-2.0 (fm1-base, felucca-bsp);
                                                                  SIL OFL 1.1 fonts
+  mightyarp      NickCulbertson/FM1-Mighty-Arp                   MPL-2.0 (Nick Culbertson, Moby Pixel); MPL-2.0
+                                                                 (fm1-base, felucca-bsp); SIL OFL 1.1 fonts
+                                                                 (Barlow Semi Condensed, Terminus)
   mutabledreams  kidbee85-beep/mutable-dreams                    GPL-3.0-only; with MIT (Mutable Instruments Plaits,
                                                                  Rings, Elements; Emilie Gillet), MPL-2.0 (fm1-base,
                                                                  felucca-bsp), SIL OFL 1.1 (Nunito)

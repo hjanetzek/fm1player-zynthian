@@ -1,7 +1,7 @@
 <h1>FM1Player</h1>
 <p>Plays the firmwares of the FM-1 synthesizer (FM1VST cores) as an instrument: ChoralRoot, CoralFlower, Felucca,
-FMini, GR!MM, Echofield, Mutable Dreams, Vector37 and ZEN-1. Pick the firmware with the <b>banks</b> (one per
-firmware) and its sound with the <b>presets</b>.</p>
+FMini, GR!MM, Frodhes, GHOULBOX, JIANT FM, Mini-Tone, OberVave, Skiff, Echofield, Mighty Arp, Mutable Dreams, Vector37
+and ZEN-1. Pick the firmware with the <b>banks</b> (one per firmware) and its sound with the <b>presets</b>.</p>
 
 <h2>The widget</h2>
 <p>The whole FM-1: the running firmware's own screen (live, as on the unit), its 27 keys, 14 buttons, seven knobs,
@@ -35,7 +35,8 @@ between them; touching a knob selects its group. Each step of a zynthian knob is
 amber frame) until you tap it again. Tap HOLD again (or BACK) to let go of everything. Latches also go when the
 firmware changes or reboots, and when the widget hides.</p>
 <p><b>Guards</b>: some holds are destructive on the unit. OCT- + OCT+ held 5 s enters the firmware update mode on
-ZEN-1, Vector37, Echofield and Mutable Dreams (ChoralRoot: with HOME) and halts the firmware; ZEN-1's SAVE held 3 s
+ZEN-1, Vector37, the fm1-base firmwares (Echofield, Mighty Arp, Mutable Dreams) and the Felucca-based ones
+(ChoralRoot: with HOME) and halts the firmware; ZEN-1's SAVE held 3 s
 resets everything. Through HOLD, OCT- and OCT+ are never held together, and a latched SAVE on ZEN-1 is let go of
 after 2.5 s. With your fingers on the panel you can still do both on purpose.</p>
 
@@ -81,4 +82,15 @@ buttons as taps (a 0 -> 1 change presses for 60 ms), for MIDI learn, and Clock (
 <li>One FM1Player per chain: several chains can each run their own firmware.</li>
 <li>Some screens are black for a while (ChoralRoot's chord view with nothing held).</li>
 <li>The firmware's MIDI output is not available.</li>
+<li>For some firmwares the presets are numbered steps of the PRESETS knob (Step 00, 01, ...), not named patches:
+their patch lists are not measured yet.</li>
 </ul>
+
+<h2>The firmwares and their authors</h2>
+<p>Each firmware is its authors' work, built from their own repository under its own licence (NOTICE in the plugin
+folder has the details). ChoralRoot (Quixotic7), CoralFlower (FicusFicusov), Felucca (Leo Kuroshita, Hügelton
+Instruments), FMini (ruppert), GR!MM (GRiMMBIENT), Frodhes (Leonardo Mirabal), GHOULBOX (Jason Persinger), JIANT FM
+(juanjiant-bit), Mini-Tone (Stephane Schmitz), OberVave (zvenson), Skiff (illuminus5), Vector37 (genkigenki) and
+ZEN-1 (aceyprime): GPL-3.0. Echofield (Philip Bos): MIT. Mighty Arp (Nick Culbertson): MPL-2.0. Mutable Dreams
+(kidbee85-beep): GPL-3.0. Most build on Felucca (Hügelton Instruments), Dinghy (zvenson) or fm1-base (Charles
+Vestal).</p>

@@ -5,14 +5,15 @@ One LV2 instrument that plays FM-1 firmware **cores** (`*.fm1core`, the loadable
 Zynthian widget that shows the whole FM-1: the firmware's own 240 x 240 screen, its keys, buttons, knobs and LEDs, playable
 by touch. Pick the firmware with the banks (one per firmware) and the patch with the presets.
 
-Nine firmwares are supported: ChoralRoot, CoralFlower, Felucca, FMini, GR!MM, Echofield, Mutable Dreams, Vector37 and
-ZEN-1 (FM1VST has recipes for about 30 more). All nine have been tested on a Zynthian.
+Sixteen firmwares are supported (the table below; FM1VST has recipes for many more). The first nine have been tested on a
+Zynthian; the seven added last (Frodhes, GHOULBOX, JIANT FM, Mini-Tone, OberVave, Skiff, Mighty Arp) so far only with the
+host tests.
 Licence: GPL-3.0-only (`fm1core.h` is FM1VST's, GPL-3.0-only). See LICENSE and NOTICE.
 For the Zynthian developers: ZYNTHIAN-DEVELOPERS.md.
 
 The source contains no firmware: the build scripts download each firmware from its author's own repository at a pinned
 commit and build it. The GitHub releases (and the zynthian package, which installs them) are built that way by the CI
-workflow, with all nine cores: each release carries the cores' corresponding source (`fm1player-firmware-sources.tar.xz`,
+workflow, with all the cores: each release carries the cores' corresponding source (`fm1player-firmware-sources.tar.xz`,
 listed with their commits in `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
 
 FM1VST itself is a macOS plugin (JUCE). Its firmware cores are plain C behind a small C ABI, so this plugin loads
@@ -25,21 +26,48 @@ them directly and drives the device clock the way FM1VST's engine does (`engine/
 | `fm1player_lv2.c` | the plugin: device clock on a worker thread, audio ring, MIDI / knob / button queue, screen to shared memory, per-core flash persistence, live firmware switching |
 | `fm1core.h` | FM1VST's core ABI (ABI 5 and 6 are loaded) |
 | `build.sh` | builds the firmwares you choose and the plugin bundle (runs the two scripts below, then `make bundle`) |
-| `build_cores.sh` | builds ChoralRoot, CoralFlower, Felucca, FMini and GR!MM on Linux from FM1VST's recipes into `cores/` |
-| `build_extra_cores.sh`, `webcore/`, `zen1core/` | build Echofield, Mutable Dreams, Vector37 and ZEN-1 from their own repositories (small adapters over their emulators / firmware apps) |
+| `build_cores.sh` | builds ChoralRoot, CoralFlower, Felucca, FMini, GR!MM, Frodhes, GHOULBOX, JIANT FM, Mini-Tone, OberVave and Skiff on Linux from FM1VST's recipes into `cores/` |
+| `build_extra_cores.sh`, `webcore/`, `zen1core/` | build Echofield, Mighty Arp, Mutable Dreams, Vector37 and ZEN-1 from their own repositories (small adapters over their emulators / firmware apps) |
 | `gen_ttl.py`, `manifest.ttl`, `fm1player.map` | the LV2 bundle description (the .ttl lists the cores found in `cores/`) |
 | `widget/zynthian_widget_fm1player.py`, `widget/zynthian_widget_fm1player.html` | the Zynthian widget, a [uniwidgets](https://github.com/hjanetzek/zynwidgets) declaration (Tk and Qt UIs, uniwidgets' standalone runner): the device panel with the screen embedded; its help page. Declared in `manifest.ttl` (`zyngui:widget`) and copied into the bundle |
 | `widget/zynthian_widget_fm1player_tk.py` | the screen-only Tk widget, used where uniwidgets 0.2.0 (API 0.6) isn't installed |
 | `VERSION` | the plugin version (X.Y.Z; `lv2:minorVersion` / `lv2:microVersion` in the .ttl; release tags are `vX.Y.Z`) |
-| `test/harness.c`, `test/test_panel.c`, `test/test_knobs.c`, `test/test_widget.py`, `test/test_device_widget.py` | host tests (`make test`; `make test-widget` for the device panel widget, with uniwidgets) |
+| `test/harness.c`, `test/test_cores.c`, `test/test_panel.c`, `test/test_knobs.c`, `test/test_widget.py`, `test/test_device_widget.py` | host tests (`make test`; `make test-widget` for the device panel widget, with uniwidgets) |
 | `.github/workflows/build.yml` | CI: builds the bundle with all the cores for x86_64 and arm64 (Debian trixie) and runs the host test on every push; publishes the `latest` prerelease (default branch) and `vX.Y.Z` releases |
 | `firmware-sources.txt` | the pins: every firmware source tree (and its submodules) with its path, repository and commit |
 | `tools/fetch_sources.sh`, `tools/firmware_sources.sh` | download the pinned trees (the build scripts run it); `SOURCES.txt` (from the pins, `make bundle` writes it) and the firmware source tarball of a release |
 | `package/`, `tools/package_pr.py` | the zynthian package (catalog [zynthian-packages](https://github.com/zynthian/zynthian-packages), Plugins/FM1Player) and the tool that sets a release in it and sends it to the catalog |
 
+## The firmwares
+
+Each keeps its own licence (NOTICE has the details and the third-party parts); a built core is GPL-3.0-only as a whole.
+
+| bank (id) | by | source | licence |
+|---|---|---|---|
+| ChoralRoot (`choralroot`) | Quixotic7 | Quixotic7/ChoralRootFM1 (FM1VST recipe) | GPL-3.0-only |
+| CoralFlower (`coralflower`) | FicusFicusov | FicusFicusov/CoralFlower (FM1VST recipe) | GPL-3.0-only |
+| Felucca (`felucca`) | Leo Kuroshita, Hügelton Instruments | hugelton/Felucca (FM1VST recipe) | GPL-3.0-only |
+| FMini (`fmini`) | ruppert | ruppert/fmini-1 (FM1VST recipe) | GPL-3.0-only |
+| GR!MM (`grimm`) | GRiMMBIENT | GRiMMBIENT/grimm (FM1VST recipe) | GPL-3.0-only |
+| Frodhes (`frodhes`) | Leonardo Mirabal | leonardoMirabal/frodhes (FM1VST recipe) | GPL-3.0-only |
+| GHOULBOX (`ghoulbox`) | Jason Persinger | jasonpersinger/ghoulbox-fm1-dungeon-synth (FM1VST recipe) | GPL-3.0-only |
+| JIANT FM (`jiant`) | juanjiant-bit | juanjiant-bit/JIANT (FM1VST recipe) | GPL-3.0-only |
+| Mini-Tone (`minitone`) | Stephane Schmitz | eldontyrellcorp/Mini-Tone (FM1VST recipe) | GPL-3.0-only |
+| OberVave (`obervave`) | zvenson | zvenson/obervave (FM1VST recipe) | GPL-3.0-only |
+| Skiff (`skiff`) | illuminus5 | illuminus5/skiff (FM1VST recipe) | GPL-3.0-only |
+| Echofield (`echofield`) | Philip Bos | Philip-Bos/echofield-fm1 (fm1-base app) | MIT; fm1-base MPL-2.0 |
+| Mighty Arp (`mightyarp`) | Nick Culbertson (Moby Pixel) | NickCulbertson/FM1-Mighty-Arp (fm1-base app) | MPL-2.0 |
+| Mutable Dreams (`mutabledreams`) | kidbee85-beep | kidbee85-beep/mutable-dreams (fm1-base app) | GPL-3.0-only |
+| Vector37 (`vector37`) | genkigenki | genkigenki/Vector37 (its panel simulation) | GPL-3.0-only |
+| ZEN-1 (`zen1`) | aceyprime | aceyprime/zen-1 (its firmware app) | GPL-3.0-only |
+
+The Felucca-based ones (FMini, GHOULBOX, JIANT FM, Mini-Tone, Skiff) and ChoralRoot build on Felucca by Leo Kuroshita;
+OberVave and Frodhes on Dinghy by zvenson. The repositories are on GitHub; the pinned commits are in
+`firmware-sources.txt`.
+
 ## Install from webconf
 
-Install the **FM1Player** package (Plugins) in webconf -> Software -> Packages: it installs the CI bundle, with the nine
+Install the **FM1Player** package (Plugins) in webconf -> Software -> Packages: it installs the CI bundle, with the
 firmwares, and enables the plugin. Add "FM1Player" as an instrument in a chain. To build it yourself instead, read on.
 
 ## Copy the package to the Zynthian and unpack it
@@ -69,10 +97,11 @@ Run these in the SSH session, in `/root/fm1player`.
    own repository at a pinned commit (a few hundred MB) and runs their generators: allow some minutes on a Pi 4.
    Choose which firmwares to include; the banks list exactly the ones built:
 
-        sh build.sh                       # all nine
+        sh build.sh                       # all of them
         sh build.sh zen1 grimm felucca    # or only the ones you name
-        sh build.sh --list                # the names: choralroot coralflower felucca fmini grimm
-                                          #            echofield mutabledreams vector37 zen1
+        sh build.sh --list                # the names: choralroot coralflower felucca fmini grimm frodhes
+                                          #            ghoulbox jiant minitone obervave skiff
+                                          #            echofield mightyarp mutabledreams vector37 zen1
 
 3. Install the plugin (the bundle has the widget and its help page in it):
 
@@ -92,7 +121,7 @@ Cores are looked for in `$FM1_CORES`, then `<bundle>/cores`, then `~/.fm1player/
 ## For packagers
 
 The firmware sources are pinned in `firmware-sources.txt`, one git tree per line: `core path repository commit` (the
-firmware's own tree first, then its submodules; `fm1vst` is FM1VST, the recipes of the first five cores). To build without
+firmware's own tree first, then its submodules; `fm1vst` is FM1VST, the recipes of the cores under `fm1vst-src/`). To build without
 git or network, put each tree the cores you build need at its `path` (e.g. GitHub's archive of `repository` at `commit`,
 unpacked there or symlinked) and set `FM1_NO_FETCH=1`:
 
@@ -177,6 +206,6 @@ Dreams) or not at all through MIDI (CoralFlower, ChoralRoot).
 - A firmware may legitimately show an empty screen (ChoralRoot's chord view with nothing held is black).
 - The audio ring keeps about 35 ms ahead; events reach the firmware a fixed 42.6 ms late (not reported as plugin latency).
 - The firmware's MIDI output (what the unit sends to a computer) is not forwarded.
-- Echofield and Mutable Dreams run their fm1-base browser emulator natively, Vector37 its FM-1 panel simulation (its author
-  calls the FM-1 mode experimental) and ZEN-1 its firmware app behind a small platform layer. For Echofield and Mutable
-  Dreams a saved item larger than 3840 bytes is not kept, and Mutable Dreams' Bluetooth is not available.
+- Echofield, Mighty Arp and Mutable Dreams run their fm1-base browser emulator natively, Vector37 its FM-1 panel simulation (its author
+  calls the FM-1 mode experimental) and ZEN-1 its firmware app behind a small platform layer. For these three a saved
+  item larger than 3840 bytes is not kept, and Mutable Dreams' Bluetooth is not available.
