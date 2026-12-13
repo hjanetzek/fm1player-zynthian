@@ -34,6 +34,7 @@ MULTI_INSTANCE = True
 SHM_MAGIC = 0x31504D46      # "FMP1", little endian
 SHM_HEADER = 32             # u32 magic, u32 version, u32 seq, u16 w, u16 h, u32 format (1 = RGB888)
 SHM_PATH = "/dev/shm/fm1player_{}"
+READER_OFF = 24             # header word 6: bumped while the screen is shown (the plugin converts it only then)
 
 
 class FM1PlayerFrameReader:
@@ -46,6 +47,9 @@ class FM1PlayerFrameReader:
         self.last_seq = -1
         self.width = 240
         self.height = 240
+        self.writable = False
+        self.t_touch = 0.0
+        self.touches = 0
 
     def close(self):
         try:
@@ -60,6 +64,7 @@ class FM1PlayerFrameReader:
             pass
         self.mm = None
         self.fd = None
+        self.writable = False
         self.last_seq = -1
 
     def open(self, path):
@@ -67,7 +72,10 @@ class FM1PlayerFrameReader:
         self.close()
         self.path = path
         try:
-            self.fd = os.open(path, os.O_RDONLY)
+            try:    # (read-write for the reader word only; another user's file: read-only, 1 frame a second)
+                self.fd, self.writable = os.open(path, os.O_RDWR), True
+            except OSError:
+                self.fd, self.writable = os.open(path, os.O_RDONLY), False
             size = os.fstat(self.fd).st_size
             if size < SHM_HEADER:
                 raise ValueError("short file")
@@ -76,6 +84,17 @@ class FM1PlayerFrameReader:
         except Exception:
             self.close()
             return False
+
+    def touch(self):
+        """ Tell the plugin the screen is shown (the header's reader word, every 0.25 s) """
+        now = time.monotonic()
+        if self.writable and now - self.t_touch >= 0.25:
+            self.t_touch = now
+            self.touches = (self.touches + 1) & 0xFFFFFFFF or 1
+            try:
+                os.pwrite(self.fd, struct.pack("<I", self.touches), READER_OFF)
+            except OSError:
+                self.writable = False
 
     def read(self):
         """ The newest frame as RGB bytes, or None when there is nothing new (or a write is in progress). """
@@ -172,6 +191,7 @@ class zynthian_widget_fm1player_tk(zynthian_widget_base.zynthian_widget_base):
             # not mapped yet (the plugin is starting) or the engine was restarted: look again, once a second
             if time.monotonic() - self.attach_try < 1.0 or not self.attach():
                 return
+        self.reader.touch()
         data = self.reader.read()
         if data is None:
             return

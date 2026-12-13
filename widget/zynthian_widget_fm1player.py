@@ -55,6 +55,7 @@ PB_MAGIC = 0x42504D46           # "FMPB"
 PP_MAGIC = 0x52504D46           # "FMPR": the params block, after the panel block (header bit 1)
 PP_SIZE, PP_SLOTS, PP_SLOT, PP_META0, PP_METASZ = 16384, 160, 64, 32 + 160 * 64, 328
 HEADER = 32
+READER_OFF = 24                 # header word 6: bumped while the screen is shown (the plugin converts it only then)
 NKEY, NBTN = 27, 14
 BUTTONS = ["FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+"]
 B = {n: i for i, n in enumerate(BUTTONS)}
@@ -133,6 +134,9 @@ class FM1Shm:
         self.mm = None
         self.fd = None
         self.t_try = 0.0
+        self.t_touch = 0.0
+        self.touches = 0
+        self.writable = False
         self.seq = None
         self.frame = None       # (data, w, h, seq)
         self.panel = Panel()
@@ -145,6 +149,7 @@ class FM1Shm:
             except Exception:
                 pass
         self.mm = self.fd = None
+        self.writable = False
         self.seq = None
 
     def attach(self, pid, now):
@@ -157,7 +162,10 @@ class FM1Shm:
             return self.mm is not None
         self.t_try = now
         try:
-            self.fd = os.open(SHM_PATH.format(pid), os.O_RDONLY)
+            try:        # (read-write for the reader word only; another user's file: read-only, 1 frame a second)
+                self.fd, self.writable = os.open(SHM_PATH.format(pid), os.O_RDWR), True
+            except OSError:
+                self.fd, self.writable = os.open(SHM_PATH.format(pid), os.O_RDONLY), False
             size = os.fstat(self.fd).st_size
             if size < HEADER:
                 raise ValueError("short")
@@ -165,6 +173,16 @@ class FM1Shm:
         except Exception:
             self.close()
         return self.mm is not None
+
+    def touch(self, now):
+        """Tell the plugin the screen is shown (the header's reader word, every 0.25 s)"""
+        if self.writable and now - self.t_touch >= 0.25:
+            self.t_touch = now
+            self.touches = (self.touches + 1) & 0xFFFFFFFF or 1
+            try:
+                os.pwrite(self.fd, struct.pack("<I", self.touches), READER_OFF)
+            except OSError:
+                self.writable = False
 
     def read(self):
         """Take a new frame and panel if the plugin published one; True when something changed"""
@@ -278,8 +296,14 @@ if _ok:
         # the shared memory: the image's source (polled at its fps), the panel with it
 
         def frame(self):
+            """The screen's source (the Image node polls it while shown)"""
+            return self._read(True)
+
+        def _read(self, shown):
             now = time.monotonic()
-            if self.shm.attach(self.plugin_pid(), now) and self.shm.read():
+            if self.shm.attach(self.plugin_pid(), now) and shown:
+                self.shm.touch(now)
+            if self.shm.mm is not None and self.shm.read():
                 pb = self.shm.panel
                 if self.boots is not None and pb.boots != self.boots:
                     self.unlatch()          # (a firmware switch or a reboot: nothing stays held)
@@ -297,7 +321,7 @@ if _ok:
             """The shared memory, read once a tick while the PARAMS page shows no screen (called from the
             DEVICE button's lit state, which the runtime evaluates every tick)"""
             if self.mode == 2:
-                self.frame()
+                self._read(False)
             return False
 
         @property
