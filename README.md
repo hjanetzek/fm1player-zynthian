@@ -163,6 +163,15 @@ keeps its order.
 **Timing**: notes, knobs and buttons reach the firmware a fixed 42.6 ms after the frame they came at, to 1 ms (the device
 clock's tick), on top of the host's period.
 
+**Felucca with its parameters** (`FM1Player Felucca`, `urn:fm1player:felucca`): Felucca alone, its banks and presets as
+in FM1Player, and its parameters as controls on Zynthian's pages: Part (which of the four parts the others show), Level,
+Pan, Mute, the sends, the envelope, the engine's eight parameters (Engine 1..8: their meaning is the selected part's
+engine's), LFO, voice, arpeggiator, scale and chord, pattern, the modulation matrix's first two slots and the song's
+tempo, swing, tune, delay, reverb and chorus. They follow the firmware: turning a knob on the panel, loading a patch or
+selecting another part moves them (on a zynthian with value followers: zynthian-ui branch fm1-params). MIDI learn
+works on any of them, and a snapshot keeps their values. The widget's PARAMS button shows them as pages, with the
+firmware's own names for the engine's parameters and its own value texts.
+
 ### Clock
 
 The `clock` port (Clock: Off / Transport / MIDI in, default Transport; a selector on Zynthian's pages) chooses the MIDI clock

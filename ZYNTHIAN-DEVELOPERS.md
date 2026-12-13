@@ -41,6 +41,22 @@ in each release, `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
   The firmware and patch are LV2 state (banks / presets), not ports. The device panel's ports, `pprops:notOnGUI`: `presets`
   (relative), `hold_*` (14 momentary buttons), `key_00` .. `key_26` (0 up, 1..127 held with that velocity).
 - Each firmware's flash image is kept in `~/.fm1player/<id>/flash.bin`.
+- **A firmware's own URI with its parameters** (`urn:fm1player:felucca`, `fm1params.h`): the same binary, the firmware
+  fixed, the generic URI's ports and then the core's Tier 2 parameter map (`fm1core.h` `fm1param_t`) as ports. One slot per
+  map entry that isn't `FM1P_HIDDEN` (Felucca 1.6.1: 73), the `Part` selector first: `<sym>` (input, the entry's range,
+  enumerations as scale points, `pg:group` per device page) and `<sym>_val` (output: the firmware's value, read every
+  device frame); the engine-dependent entries (`FM1P_META`, Felucca's E1..E8: `p_e1`..`p_e8`, named "Engine 1..8" in the
+  TTL) also `<sym>_min` / `<sym>_max` (the range now). Symbols: `p_` + the entry's name (`p_env_filter`,
+  `p_mod_1_source`). A port's change is written to the firmware with the entry's `set()` at its event time; during a
+  power-on or while a patch is being reached it waits. The LV2 state keeps the values (`#params`, `sym=value` lines,
+  restored after the patch). `gen_ttl.py` writes `fm1player_<id>.ttl` from the .so's own slot list
+  (`fm1player_params_describe()`), so the TTL and the plugin agree. Felucca's bank and presets apply to both URIs.
+- **zynthian and the read-back**: the parameters change on the firmware's side too (its panel, a patch, the Part
+  selector). zynthian-ui's *value followers* (branch fm1-params, an extension of riban's dynamic range: a control `<sym>`
+  with a `<sym>_val` output and no `<sym>_set` trigger) make the controller follow `<sym>_val`, `_min` / `_max` its
+  range; its sends go to `<sym>` itself (an edge is made when the port holds the value already). Without that
+  extension the controllers show what was last written (the firmware still plays right; the widget's value texts
+  come from the shared memory).
 - Events are timestamped: everything `run()` queues (MIDI, port changes, clock) carries the device sample it is due at
   (`fp_ar` at frame 0 + the frame offset at 44.1 kHz + a fixed 42.6 ms), and the worker applies it before that device ms.
   So the latency is fixed and the jitter at most 1 ms (before: a period plus the worker's bursts).
@@ -102,9 +118,10 @@ the screen or the panel changed (else once a second). Little endian.
 
 | offset | | |
 |---|---|---|
-| 0 | `u32` magic `FMP1`, `u32` version 1, `u32` seq, `u16` w, `u16` h, `u32` format (1 = RGB888), `u32` features (bit 0: the panel block follows the pixels), 8 bytes 0 | header, 32 bytes |
+| 0 | `u32` magic `FMP1`, `u32` version 1, `u32` seq, `u16` w, `u16` h, `u32` format (1 = RGB888), `u32` features (bit 0: the panel block follows the pixels; bit 1: the params block follows it), 8 bytes 0 | header, 32 bytes |
 | 32 | w x h x 3 bytes | the screen, RGB888 |
 | 172832 | the panel block (`FMPB`, below) | when features bit 0 is set |
+| 173344 | the params block (`FMPR`, below) | when features bit 1 is set (a firmware's URI) |
 
 `seq` is odd while the plugin writes: a reader copies what it needs and keeps the copy only if `seq` is even and unchanged
 after the copy. A reader of version 1 that checks only `32 + w * h * 3 <= size` keeps working with the longer file.
@@ -126,3 +143,13 @@ The panel block (`fm1player_lv2.c`, `fp_panel_t`), version 1, 512 bytes:
 | 164 | `char button_names[14][12]` | the firmware's own button labels |
 | 332 | `char knob_caption[8][20]` | what each knob controls on this screen (SELECT .. K4, MASTER): a parameter name, "" for navigation |
 | 492 | `u32 boots` | counts power-ons (firmware switch, reboot): a reader lets go of what it latched |
+
+The params block (`fm1params.h`), version 1, 16384 bytes, written with the panel block (a firmware's URI only):
+
+| offset | type | |
+|---|---|---|
+| 0 | `u32` magic `FMPR`, `u32` version 1, `u32` size (16384) | |
+| 12 | `u32 label_epoch` | moves when the META slots' names, ranges or value names may have changed |
+| 16 | `u32 nslots`, `u32 nmeta`, `u32 boots`, `u32 flags` | the slots (the parameter ports, in port order), the META slots; flags bit 0: the values are the firmware's (it is up) |
+| 32 | 160 x 64 bytes: `i32 value`, `char sym[32]`, `char text[28]` | each slot: its value, its port symbol, the firmware's text for the value (`"355 Hz"`, `"1/8"`) |
+| 10272 | 8 x 328 bytes: `u16 slot`, `u8 flags`, `u8 nnames`, `i32 min`, `i32 max`, `char name[24]`, `char names[24][12]` | each META slot: its index, flags bit 0 an enumeration, its name now (`"E5 CUT"`), its range, its value names |
