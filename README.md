@@ -193,6 +193,7 @@ What each firmware does with it (from its sources; Felucca and FMini also checke
 | ChoralRoot | tempo only (averaged, no phase lock); FA / FB / FC drive the looper | **by hand once**: Options > MIDI Clock = In (persistent, default Out) |
 | GR!MM, Vector37 | nothing (realtime messages ignored) | - |
 | ZEN-1 | nothing (no tempo) | - |
+| Frodhes, GHOULBOX, JIANT FM, Mini-Tone, OberVave, Skiff, Mighty Arp | not checked yet. Their sources have clock code: Felucca's (GHOULBOX, JIANT FM, Mini-Tone, Skiff), their own (OberVave, Frodhes, Mighty Arp) | not set by the plugin (Felucca-based: probably CLK in GLO) |
 
 None of the nine handles Song Position: after a jump in the song they continue from their own position; a start from the
 beginning lines them up again. The plugin sets no setting where it could only be reached by navigating the panel (Mutable
