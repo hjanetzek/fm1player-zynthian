@@ -1,4 +1,4 @@
 {
-  global: lv2_descriptor; fm1player_debug;
+  global: lv2_descriptor; fm1player_debug; fm1player_params_describe;
   local: *;
 };

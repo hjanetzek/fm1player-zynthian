@@ -74,7 +74,7 @@ static const uint8_t fp_enc_role[6] = {FM1P_E_SELECT, FM1P_E_ALGO, FM1P_E_K1, FM
  * (AR_TARGET, plus the 128-frame block and the ms that can follow it) plus a margin: an event is never due before the
  * worker has run past it. */
 typedef struct { uint8_t kind; uint8_t a; int32_t v; uint32_t due; } fp_cmd_t;
-enum { K_MIDI, K_ENC, K_BTN, K_MASTER, K_KEY, K_ALLOFF, K_HOLD, K_KEYP, K_PRESET };
+enum { K_MIDI, K_ENC, K_BTN, K_MASTER, K_KEY, K_ALLOFF, K_HOLD, K_KEYP, K_PRESET, K_PARAM };
 #define CQ 1024u
 #define FP_STEP_MS 30u                                   /* device ms between track steps, and the default for a firmware not listed in fp_start */
 static fp_cmd_t fp_q[CQ];
@@ -261,7 +261,11 @@ static void fp_scan(const char *bundle)
 #define SHM_PB_OFF (SHM_HDR + SHM_PIX)
 #define SHM_PB_SIZE 512u
 #define SHM_PB_MAGIC 0x42504D46u                         /* "FMPB" little endian */
-#define SHM_SIZE (SHM_PB_OFF + SHM_PB_SIZE)
+/* then the params block (header word 5 bit 1; a URI with firmware parameters: fm1params.h) */
+#define SHM_PP_SIZE 16384u
+#define SHM_SIZE (SHM_PB_OFF + SHM_PB_SIZE + SHM_PP_SIZE)
+static uint8_t fpp_blk[SHM_PP_SIZE];                     /* the params block (fm1params.h): clock thread */
+static int fpp_n;                                        /* the firmware parameters' slots (fm1params.h), 0: none */
 static uint8_t *fp_shm;
 static char fp_shm_path[256];
 static volatile int fp_notes_on;                         /* Notes as keys (for the panel block's flags) */
@@ -290,7 +294,7 @@ static void fp_shm_open(void)
             ((uint16_t *)m)[6] = 240;
             ((uint16_t *)m)[7] = 240;
             h[4] = 1;                                    /* format 1 = RGB888 */
-            h[5] = 1;                                    /* features: bit 0 the panel block */
+            h[5] = fpp_n ? 3 : 1;                        /* features: bit 0 the panel block, bit 1 the params block */
             h = (uint32_t *)((uint8_t *)m + SHM_PB_OFF);
             h[0] = SHM_PB_MAGIC;
             h[1] = 1;
@@ -313,7 +317,7 @@ _Static_assert(sizeof(fp_panel_t) + 12u == 496u, "the panel block's layout");
 _Static_assert(offsetof(fp_panel_t, label_epoch) + 12u == 96u && offsetof(fp_panel_t, knob_caption) + 12u == 332u,
                "the panel block's layout");
 
-static void fp_publish_raw(const uint16_t *lcd, const fp_panel_t *pb)
+static void fp_publish_raw(const uint16_t *lcd, const fp_panel_t *pb, const uint8_t *pp)
 {
     uint32_t seq, i;
     uint8_t *o;
@@ -325,6 +329,8 @@ static void fp_publish_raw(const uint16_t *lcd, const fp_panel_t *pb)
     __atomic_store_n(sq, seq | 1u, __ATOMIC_RELEASE);    /* odd: writing */
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     memcpy(fp_shm + SHM_PB_OFF + 12u, pb, sizeof *pb);
+    if (fpp_n && pp)
+        memcpy(fp_shm + SHM_PB_OFF + SHM_PB_SIZE, pp, SHM_PP_SIZE);
     o = fp_shm + SHM_HDR;
     for (i = 0; i < 240u * 240u; i++) {
         uint16_t p = (uint16_t)((lcd[i] >> 8) | (lcd[i] << 8));     /* RGB565 as sent: big-endian */
@@ -344,22 +350,27 @@ static void fp_publish_off(void)
     memset(&pb, 0, sizeof pb);
     pb.boots = fp_boots;
     pb.flags = (uint8_t)(fp_notes_on ? 4u : 0u);
-    fp_publish_raw(black, &pb);
+    fp_publish_raw(black, &pb, 0);
 }
 
-static void fp_publish(const uint16_t *lcd, const fp_panel_t *pb, uint32_t now_ms, int force)
+/* pp: the params block to publish (fpp_blk, or Low's staged copy of it) */
+static void fp_publish(const uint16_t *lcd, const fp_panel_t *pb, const uint8_t *pp, uint32_t now_ms, int force)
 {
     static uint16_t prev[240 * 240];
     static fp_panel_t prev_pb;
+    static uint8_t prev_pp[SHM_PP_SIZE];
     static uint32_t last_ms;
     if (!fp_shm)
         return;
-    if (!force && !memcmp(prev, lcd, sizeof prev) && !memcmp(&prev_pb, pb, sizeof prev_pb) && now_ms - last_ms < 1000u)
+    if (!force && !memcmp(prev, lcd, sizeof prev) && !memcmp(&prev_pb, pb, sizeof prev_pb)
+        && (!fpp_n || !memcmp(prev_pp, pp, sizeof prev_pp)) && now_ms - last_ms < 1000u)
         return;                                          /* unchanged (a heartbeat each second of device time) */
     memcpy(prev, lcd, sizeof prev);
+    if (fpp_n)
+        memcpy(prev_pp, pp, sizeof prev_pp);
     prev_pb = *pb;
     last_ms = now_ms;
-    fp_publish_raw(prev, pb);
+    fp_publish_raw(prev, pb, fpp_n ? prev_pp : 0);
 }
 
 /* ---------------------------------------------------------------- the flash --- */
@@ -575,6 +586,8 @@ static void fp_apply_buttons(fp_dev_t *d)
     p->buttons = b;
 }
 
+#include "fm1params.h"                                  /* the firmware parameters' ports (FP_URI_FELUCCA) */
+
 static void fp_do(fp_dev_t *d, const fp_cmd_t *c)
 {
     fm1panel_t *p = d->c->panel;
@@ -638,6 +651,9 @@ static void fp_do(fp_dev_t *d, const fp_cmd_t *c)
     case K_ALLOFF:                                       /* MIDI all notes off / Notes as keys turned off: what MIDI held */
         d->keys_midi = 0;
         fp_apply_keys(d);
+        break;
+    case K_PARAM:                                        /* a firmware parameter's port (fm1params.h): a = slot */
+        fpp_cmd(d, c->a, c->v);
         break;
     }
 }
@@ -797,6 +813,7 @@ static volatile uint32_t fp_low_late;                    /* Low: periods whose i
 static uint16_t fp_stage_lcd[240 * 240];
 static fp_panel_t fp_stage_pb;
 static uint32_t fp_stage_ms, fp_stage_seq;              /* (seq atomic: odd while run() writes) */
+static uint8_t fp_stage_pp[SHM_PP_SIZE];                 /* the params block (fm1params.h), with the screen */
 static void fp_stage_screen(const fp_dev_t *d, const fp_panel_t *pb)
 {
     uint32_t q = __atomic_load_n(&fp_stage_seq, __ATOMIC_RELAXED);
@@ -804,6 +821,8 @@ static void fp_stage_screen(const fp_dev_t *d, const fp_panel_t *pb)
     __atomic_thread_fence(__ATOMIC_RELEASE);
     memcpy(fp_stage_lcd, d->c->panel->lcd, sizeof fp_stage_lcd);
     fp_stage_pb = *pb;
+    if (fpp_n)
+        memcpy(fp_stage_pp, fpp_blk, sizeof fp_stage_pp);
     fp_stage_ms = d->ms;
     __atomic_store_n(&fp_stage_seq, q + 2u, __ATOMIC_RELEASE);
 }
@@ -848,6 +867,7 @@ static void fp_dev_step(fp_dev_t *d, int low)
             fp_apply_buttons(d);
     }
     fp_run_ms(d);
+    fpp_tick(d, d->last_frame == d->ms - 1u);           /* the firmware parameters (fm1params.h): read back, waiting writes */
     fp_dev_ms = d->ms;
     if (d->ms == d->boot_ms)
         fp_ready_boots = fp_boots;
@@ -859,7 +879,7 @@ static void fp_dev_step(fp_dev_t *d, int low)
         if (low)
             fp_stage_screen(d, &pb);
         else
-            fp_publish(d->c->panel->lcd, &pb, d->ms, 0);
+            fp_publish(d->c->panel->lcd, &pb, fpp_blk, d->ms, 0);
         BS_PART(4, bt);
     }
     if (d->ms - fp_last_chk >= 2000u) {                  /* sounds / settings the firmware saved: keep them */
@@ -928,16 +948,19 @@ static void fp_helper(void)
 {
     static uint16_t lcd[240 * 240];
     static fp_panel_t pb;
+    static uint8_t pp[SHM_PP_SIZE];
     static uint32_t done_seq;
     uint32_t q = __atomic_load_n(&fp_stage_seq, __ATOMIC_ACQUIRE), ms;
     if (q != done_seq && !(q & 1u)) {
         memcpy(lcd, fp_stage_lcd, sizeof lcd);
         pb = fp_stage_pb;
+        if (fpp_n)
+            memcpy(pp, fp_stage_pp, sizeof pp);
         ms = fp_stage_ms;
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if (__atomic_load_n(&fp_stage_seq, __ATOMIC_RELAXED) == q) {
             done_seq = q;
-            fp_publish(lcd, &pb, ms, 0);
+            fp_publish(lcd, &pb, pp, ms, 0);
         }
     }
     if (fp_flash_req && fp_flash_mem) {
@@ -1032,6 +1055,7 @@ static void *fp_worker(void *arg)
             fp_booted = 0;
             fp_boots++;
             fp_publish_off();
+            fpp_reset();
             fp_cur = want;                               /* a core that fails to load is not retried until the port changes */
 #ifdef FM1_BURST_STATS
             fp_bs.primed = 0;
@@ -1075,7 +1099,7 @@ static void *fp_worker(void *arg)
 #define FP_TRIM 2.0f                                     /* +6 dB: the device's line level sits low next to Zynthian's other synths */
 typedef struct {
     LV2_URID_Map *map;
-    LV2_URID midi_ev, k_fw, k_fw_id, k_patch, t_int, t_str;
+    LV2_URID midi_ev, k_fw, k_fw_id, k_patch, k_params, t_int, t_str;
     LV2_URID t_obj, t_blank, t_float, t_double, t_long;
     LV2_URID tm_pos, tm_frame, tm_speed, tm_bar, tm_barbeat, tm_unit, tm_bpb, tm_bpm;
     double rate;
@@ -1355,7 +1379,6 @@ static LV2_Handle fp_instantiate(const LV2_Descriptor *d, double rate, const cha
 {
     fp_t *z;
     int i;
-    (void)d;
     if (fp_instances) {
         fprintf(stderr, "fm1player: one instance per process (a core's state is static)\n");
         return 0;
@@ -1375,10 +1398,12 @@ static LV2_Handle fp_instantiate(const LV2_Descriptor *d, double rate, const cha
     fp_scan(z->bundle);
     if (!fp_ncores)
         fprintf(stderr, "fm1player: no *.fm1core in $FM1_CORES, %s/cores or ~/.fm1player/cores: silent\n", z->bundle);
+    fpp_init(d->URI);                                    /* a firmware's URI: its parameters' ports */
     z->midi_ev = z->map->map(z->map->handle, LV2_MIDI__MidiEvent);
     z->k_fw = z->map->map(z->map->handle, FP_URI "#firmware");
     z->k_fw_id = z->map->map(z->map->handle, FP_URI "#firmware_id");
     z->k_patch = z->map->map(z->map->handle, FP_URI "#patch");
+    z->k_params = z->map->map(z->map->handle, FP_URI "#params");
     z->t_int = z->map->map(z->map->handle, LV2_ATOM__Int);
     z->t_str = z->map->map(z->map->handle, LV2_ATOM__String);
     z->t_obj = z->map->map(z->map->handle, LV2_ATOM__Object);
@@ -1412,7 +1437,7 @@ static LV2_Handle fp_instantiate(const LV2_Descriptor *d, double rate, const cha
     z->ratio = 44100.0 / (rate > 1000.0 ? rate : 44100.0);
     z->last_due = fp_due = __atomic_load_n(&fp_ar, __ATOMIC_RELAXED);
     fp_instances = 1;
-    fp_want = -1;
+    fp_want = fpp_fixed;                                 /* (-1: the first firmware, once the controls ran) */
     fp_shm_open();
     return z;
 }
@@ -1427,6 +1452,8 @@ static void fp_connect(LV2_Handle h, uint32_t port, void *data)
         z->out[1] = (float *)data;
     else if (port >= C_LEVEL && port < FP_NPORT)
         z->cp[port - C_LEVEL] = (const float *)data;
+    else
+        fpp_connect(port, data);
 }
 static void fp_activate(LV2_Handle h)
 {
@@ -1572,6 +1599,7 @@ static void fp_run_cb(LV2_Handle h, uint32_t n)
     z->tr.frame = 0;
     fp_due_at(z, 0);
     fp_controls(z);
+    fpp_run();
     fp_clk_resync(z);
     if (z->in) {
         LV2_ATOM_SEQUENCE_FOREACH(z->in, ev)
@@ -1656,6 +1684,12 @@ static LV2_State_Status fp_state_save(LV2_Handle h, LV2_State_Store_Function sto
         store(sh, z->k_fw_id, fp_core_id[fw], strlen(fp_core_id[fw]) + 1, z->t_str, LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
     store(sh, z->k_fw, &fw, sizeof fw, z->t_int, LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
     store(sh, z->k_patch, &pt, sizeof pt, z->t_int, LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
+    if (fpp_n) {                                         /* the firmware parameters (fm1params.h) */
+        static char pbuf[FPP_MAX * 48];
+        fpp_state_save(pbuf, sizeof pbuf);
+        if (pbuf[0])
+            store(sh, z->k_params, pbuf, strlen(pbuf) + 1, z->t_str, LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
+    }
     return LV2_STATE_SUCCESS;
 }
 static LV2_State_Status fp_state_restore(LV2_Handle h, LV2_State_Retrieve_Function get, LV2_State_Handle sh, uint32_t flags, const LV2_Feature *const *f)
@@ -1669,11 +1703,17 @@ static LV2_State_Status fp_state_restore(LV2_Handle h, LV2_State_Retrieve_Functi
     if ((id = (const char *)get(sh, z->k_fw_id, &sz, &ty, &fl)) && ty == z->t_str && sz > 1 && sz <= sizeof fp_core_id[0] && !id[sz - 1]) {
         int i = fp_core_index(id);
         fp_dbg("state firmware id -> index", (float)i);
+        if (fpp_fixed >= 0 && i != fpp_fixed) {
+            fprintf(stderr, "fm1player: a state of firmware '%s' for %s: ignored\n", id, fpp_fixed_id);
+            return LV2_STATE_SUCCESS;
+        }
         if (i < 0) {
             fprintf(stderr, "fm1player: firmware '%s' is not in %s: kept the one running\n", id, fp_cores_dir[0] ? fp_cores_dir : "the cores folders");
             return LV2_STATE_SUCCESS;                    /* (its patch would mean nothing on another firmware) */
         }
         fp_want = i;
+    } else if (fpp_fixed >= 0) {
+        return LV2_STATE_SUCCESS;                        /* (an index: of another plugin's list) */
     } else if ((v = (const int32_t *)get(sh, z->k_fw, &sz, &ty, &fl)) && sz == sizeof *v && ty == z->t_int) {
         fp_dbg("state firmware", (float)*v);
         fp_want = *v < 0 ? 0 : *v;
@@ -1681,6 +1721,10 @@ static LV2_State_Status fp_state_restore(LV2_Handle h, LV2_State_Retrieve_Functi
     if ((v = (const int32_t *)get(sh, z->k_patch, &sz, &ty, &fl)) && sz == sizeof *v && ty == z->t_int) {
         fp_dbg("state patch", (float)*v);
         fp_preset_want = *v < 0 ? 0 : *v;
+    }
+    if (fpp_n) {                                         /* the firmware parameters, after the patch (none: a preset) */
+        const char *pp = (const char *)get(sh, z->k_params, &sz, &ty, &fl);
+        fpp_state_restore(pp && ty == z->t_str && sz > 0 && !pp[sz - 1] ? pp : 0);
     }
     return LV2_STATE_SUCCESS;
 }
@@ -1691,7 +1735,9 @@ static const void *fp_ext(const char *uri)
 }
 
 static const LV2_Descriptor fp_desc = {FP_URI, fp_instantiate, fp_connect, fp_activate, fp_run_cb, fp_deactivate, fp_cleanup, fp_ext};
-LV2_SYMBOL_EXPORT const LV2_Descriptor *lv2_descriptor(uint32_t i) { return i == 0 ? &fp_desc : 0; }
+/* one firmware with its parameters as ports (fm1params.h): the same plugin, the firmware fixed */
+static const LV2_Descriptor fp_desc_felucca = {FP_URI_FELUCCA, fp_instantiate, fp_connect, fp_activate, fp_run_cb, fp_deactivate, fp_cleanup, fp_ext};
+LV2_SYMBOL_EXPORT const LV2_Descriptor *lv2_descriptor(uint32_t i) { return i == 0 ? &fp_desc : i == 1 ? &fp_desc_felucca : 0; }
 
 /* for the test harness (not part of the LV2 interface) */
 LV2_SYMBOL_EXPORT int fm1player_debug(int what)

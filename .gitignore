@@ -17,3 +17,4 @@ test/core_clock
 test/test_cores
 /test/core_burst
 test/test_latency
+test/test_params

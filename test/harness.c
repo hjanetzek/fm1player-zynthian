@@ -184,7 +184,7 @@ int main(int argc, char **argv)
     CHECK(fpdbg != 0, "debug hook found");
     d = get(0);
     CHECK(d && !strcmp(d->URI, "urn:fm1player:lv2"), "URI is %s", d ? d->URI : "?");
-    CHECK(get(1) == 0, "exactly one plugin");
+    CHECK(get(1) && !strcmp(get(1)->URI, "urn:fm1player:felucca") && get(2) == 0, "two plugins: the generic one and Felucca's");
     seq_t = map_cb(0, LV2_ATOM__Sequence);
     midi_t = map_cb(0, LV2_MIDI__MidiEvent);
     system("rm -rf out/data");

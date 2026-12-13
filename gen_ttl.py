@@ -2,11 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Ronald Summers and contributors
 # Writes fm1player.ttl for the cores found in a directory (*.fm1core, sorted: the plugin lists them in the same
-# order, and the Firmware port's value is the index).   gen_ttl.py OUT.ttl CORES_DIR
-import os, sys
+# order, and the Firmware port's value is the index).   gen_ttl.py OUT.ttl CORES_DIR [FM1PLAYER_SO]
+# With the plugin's .so (make bundle passes it): the URIs of single firmwares with their parameters as ports
+# (fm1params.h; PARAM_URIS below), written to fm1player_<id>.ttl next to OUT.ttl from the .so's own slot list.
+import ctypes, os, re, sys
 version = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION")).read().strip()
 major, minor, micro = (int(n) for n in version.split("."))
 out_path, cdir = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "cores")
+so_path = sys.argv[3] if len(sys.argv) > 3 else None
 ids = sorted(f[:-len(".fm1core")] for f in os.listdir(cdir) if f.endswith(".fm1core")) if os.path.isdir(cdir) else []
 if not ids:
     ids = ["none"]
@@ -17,14 +20,15 @@ HEAD = """@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
 @prefix doap:  <http://usefulinc.com/ns/doap#> .
 @prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix rdf:   <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n@prefix state: <http://lv2plug.in/ns/ext/state#> .\n@prefix pprops: <http://lv2plug.in/ns/ext/port-props#> .\n@prefix urid:  <http://lv2plug.in/ns/ext/urid#> .
-
-<urn:fm1player:lv2>
+@prefix pg:    <http://lv2plug.in/ns/ext/port-groups#> .
+%s
+<%s>
     a lv2:Plugin , lv2:InstrumentPlugin ;
-    doap:name "FM1Player" ;
+    doap:name "%s" ;
     lv2:minorVersion %d ;
     lv2:microVersion %d ;
     doap:license <https://www.gnu.org/licenses/gpl-3.0.html> ;
-    rdfs:comment "Plays FM-1 firmware cores (FM1VST *.fm1core modules) as an LV2 instrument: pick the firmware and patch with the banks and presets (LV2 state); the knobs and buttons are ports." ;
+    rdfs:comment "%s" ;
     lv2:requiredFeature urid:map ;
     lv2:extensionData state:interface ;
     lv2:optionalFeature lv2:hardRTCapable ;
@@ -72,12 +76,113 @@ ports.append(("clock", "Clock", "1", "0", "2", "lv2:portProperty lv2:integer , l
 #   7.8 ms after (a firmware whose worst period does not fit the audio cycle is heard as xruns: see the README's table)
 ports.append(("latency", "Latency", "0", "0", "1", "lv2:portProperty lv2:integer , lv2:enumeration ;\n"
               "        lv2:scalePoint [ rdfs:label \"Safe\" ; rdf:value 0 ] , [ rdfs:label \"Low\" ; rdf:value 1 ] ;"))
-out = HEAD % (minor, micro)
-for i, (s, n, d, lo, hi, extra) in enumerate(ports):
-    out += " , [\n        a lv2:InputPort , lv2:ControlPort ;\n        lv2:index %d ; lv2:symbol \"%s\" ; lv2:name \"%s\" ;\n        lv2:default %s ; lv2:minimum %s ; lv2:maximum %s ;\n%s    ]" % (3 + i, s, n, d, lo, hi, ("        " + extra + "\n") if extra else "")
-out += " .\n"
-open(out_path, "w").write(out)
+GENERIC = "Plays FM-1 firmware cores (FM1VST *.fm1core modules) as an LV2 instrument: pick the firmware and patch with the banks and presets (LV2 state); the knobs and buttons are ports."
+
+
+def port_ttl(i, s, n, d, lo, hi, extra, out=False):
+    return " , [\n        a lv2:%s , lv2:ControlPort ;\n        lv2:index %d ; lv2:symbol \"%s\" ; lv2:name \"%s\" ;\n        lv2:default %s ; lv2:minimum %s ; lv2:maximum %s ;\n%s    ]" % (
+        "OutputPort" if out else "InputPort", i, s, n, d, lo, hi, ("        " + extra + "\n") if extra else "")
+
+
+def plugin_ttl(uri, name, comment, groups="", params=()):
+    out = HEAD % (groups, uri, name, minor, micro, comment)
+    for i, (s, n, d, lo, hi, extra) in enumerate(ports):
+        out += port_ttl(3 + i, s, n, d, lo, hi, extra)
+    for p in params:
+        out += port_ttl(*p)
+    return out + " .\n"
+
+
+open(out_path, "w").write(plugin_ttl("urn:fm1player:lv2", "FM1Player", GENERIC))
 print(len(ports) + 3, "ports,", len(ids), "firmware(s):", ", ".join(ids))
+
+# ---- the URIs of single firmwares with their parameters as ports (fm1params.h) ---------------------------------------
+# One URI per firmware whose core has a Tier 2 parameter map: the generic plugin's ports, then per slot (the .so's
+# fm1player_params_describe(), so the TTL is the plugin's own list): <sym> (input), <sym>_val (output: the firmware's
+# value, zynthian's controller follows it), for a META slot (an engine's parameter) also <sym>_min / <sym>_max.
+# GROUPS (pg:group, one controller page or widget section each): the device page the map's path names ("... (ENV)"),
+# without " DEST" / " 2" (ENV and ENV DEST are one group), else the path's first word (mixer: the part's level, pan,
+# mute, with the Part selector; edit: the engine's parameters); GROUP_NAMES names them. Groups in order of their first
+# slot, before the panel's ports (lv2:displayPriority).
+PARAM_URIS = {"felucca": "urn:fm1player:felucca"}
+GROUP_NAMES = {"FX": "Sends", "ENV": "Envelope", "LFO": "LFO", "VOICE": "Voice", "ARP": "Arpeggiator",
+               "SCL": "Scale", "CHORD": "Chord", "GLOBAL": "Global", "DLY": "Delay", "REVERB": "Reverb",
+               "CHORUS": "Chorus", "PATTERN": "Pattern", "MOD": "Modulation", "mixer": "Part", "track_select": "Part",
+               "edit": "Engine"}
+META_NAME = "Engine %d"                                   # a META slot's port name (its real one changes: the widget's)
+
+
+def describe(so, core):
+    lib = ctypes.CDLL(os.path.abspath(so))
+    lib.fm1player_params_describe.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
+    buf = ctypes.create_string_buffer(1 << 18)
+    n = lib.fm1player_params_describe(os.path.abspath(core).encode(), buf, len(buf))
+    if n < 0:
+        return []
+    slots = []
+    for line in buf.value.decode("utf-8", "replace").splitlines():
+        f = line.split("\t")
+        slots.append(dict(port=int(f[0]), sym=f[1], meta=f[2] == "1", name=f[3], min=int(f[4]), max=int(f[5]),
+                          default=int(f[6]), flags=int(f[7]), unit=f[8], path=f[9], names=f[10].split("|") if f[10] else []))
+    return slots
+
+
+def group_of(path):
+    m = re.search(r"\(([A-Z][A-Z0-9 ]*)\)", path)
+    key = m.group(1) if m else re.split(r"[ :]", path, maxsplit=1)[0]
+    key = re.sub(r" (DEST|\d+)$", "", key)
+    return GROUP_NAMES.get(key, key.title() if key else "Parameters")
+
+
+def ttl_str(t):
+    return t.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def param_ports(uri, slots):
+    gorder = []
+    for sl in slots:
+        g = group_of(sl["path"])
+        if g not in gorder:
+            gorder.append(g)
+    gsym = {g: "g_" + re.sub(r"[^a-z0-9]+", "_", g.lower()).strip("_") for g in gorder}
+    groups = "".join('\n<%s#%s> a pg:Group ; lv2:symbol "%s" ; lv2:name "%s" ; lv2:displayPriority %d .\n'
+                     % (uri, gsym[g], gsym[g], ttl_str(g), len(gorder) - i) for i, g in enumerate(gorder))
+    out, k, expect = [], 0, 3 + len(ports)
+    for sl in slots:
+        assert sl["port"] == expect, "the .so's port layout differs from gen_ttl.py's (%d, %d)" % (sl["port"], expect)
+        grp = "pg:group <%s#%s> ;" % (uri, gsym[group_of(sl["path"])])
+        if sl["meta"]:
+            k += 1
+            name, lo, hi, d, pts = META_NAME % k, -64, 127, 0, ""
+        else:
+            name, lo, hi, d = sl["name"], sl["min"], sl["max"], sl["default"]
+            pts = ""
+            if sl["names"] and len(sl["names"]) == hi - lo + 1:
+                pts = " , lv2:enumeration ;\n        lv2:scalePoint " + " ,\n            ".join(
+                    '[ rdfs:label "%s" ; rdf:value %d ]' % (ttl_str(t or "-"), lo + i) for i, t in enumerate(sl["names"]))
+        out.append((expect, sl["sym"], ttl_str(name), d, lo, hi, "lv2:portProperty lv2:integer%s ;\n        %s" % (pts, grp)))
+        out.append((expect + 1, sl["sym"] + "_val", ttl_str(name) + " (value)", d, lo, hi, "lv2:portProperty lv2:integer ;", True))
+        expect += 2
+        if sl["meta"]:
+            out.append((expect, sl["sym"] + "_min", ttl_str(name) + " (min)", 0, -32768, 32767, "lv2:portProperty lv2:integer ;", True))
+            out.append((expect + 1, sl["sym"] + "_max", ttl_str(name) + " (max)", 0, -32768, 32767, "lv2:portProperty lv2:integer ;", True))
+            expect += 2
+    return groups, out
+
+
+param_uris = {}                                           # firmware id -> URI written
+if so_path and ids != ["none"]:
+    for fid, uri in PARAM_URIS.items():
+        if fid not in ids:
+            continue
+        slots = describe(so_path, os.path.join(cdir, fid + ".fm1core"))
+        if not slots:
+            print("%s: no parameter map in its core: no %s" % (fid, uri))
+            continue
+        groups, pp = param_ports(uri, slots)
+        name = NAMES.get(fid, fid) if "NAMES" in globals() else fid
+        param_uris[fid] = (uri, slots, groups)
+        print("%s: %d parameters (%d ports)" % (uri, len(slots), len(pp)))
 
 # ---- banks and presets: one bank per firmware, one preset per patch -------------------------------------------------
 # A preset is the firmware's id (and its index, for older plugins) plus the patch (LV2 state; no ports) (the number of
@@ -108,6 +213,13 @@ OFFSET = {"grimm": 1}                                     # the Presets value of
 COUNT = {"fmini": 200, "felucca": 71, "coralflower": 51, "vector37": 32, "choralroot": 26, "echofield": 31, "grimm": 44, "mutabledreams": 300, "zen1": 3}
 LABEL = {"fmini": "Patch", "felucca": "Patch"}
 DEFAULT_COUNT = 16
+for fid, (uri, slots, groups) in param_uris.items():
+    _, pp = param_ports(uri, slots)
+    comment = ("%s on FM1Player: the %s firmware, its parameters as controls (they follow the firmware: its panel, "
+               "its patches). The patches are the presets." % (NAMES.get(fid, fid), NAMES.get(fid, fid)))
+    open(os.path.join(os.path.dirname(os.path.abspath(out_path)), "fm1player_%s.ttl" % fid), "w").write(
+        plugin_ttl(uri, "FM1Player %s" % NAMES.get(fid, fid), comment, groups, pp))
+
 if ids != ["none"]:
     outdir = os.path.dirname(os.path.abspath(out_path))
     pre = ("@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .\n@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .\n"
@@ -117,23 +229,28 @@ if ids != ["none"]:
     man = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "manifest.ttl")).read() + "\n@prefix pset:  <http://lv2plug.in/ns/ext/presets#> .\n"
     for fi, fid in enumerate(ids):
         bank = "<urn:fm1player:bank:%s>" % fid
-        ttl += "\n%s a pset:Bank ; lv2:appliesTo %s ; rdfs:label \"%s\" .\n" % (bank, plug, NAMES.get(fid, fid))
+        plugs = plug + (" , <%s>" % param_uris[fid][0] if fid in param_uris else "")   # (the firmware's own URI too)
+        ttl += "\n%s a pset:Bank ; lv2:appliesTo %s ; rdfs:label \"%s\" .\n" % (bank, plugs, NAMES.get(fid, fid))
         n = COUNT.get(fid, DEFAULT_COUNT)
         for k in range(n):
             uri = "<urn:fm1player:preset:%s:%03d>" % (fid, k)
             lab = LABELS[fid][k] if fid in LABELS else ("%0*d %s" % (DIGITS.get(fid, 3), k + BASE.get(fid, 1), PATCHES[fid][k])) if fid in PATCHES else ("%s %02d" % (LABEL.get(fid, "Step"), k))
             ttl += ("%s a pset:Preset ; lv2:appliesTo %s ; pset:bank %s ; rdfs:label \"%s\" ;\n"
                     "    state:state [ <urn:fm1player:lv2#firmware_id> \"%s\" ; <urn:fm1player:lv2#firmware> %d ; <urn:fm1player:lv2#patch> %d ] .\n"
-                    % (uri, plug, bank, lab, fid, fi, k + OFFSET.get(fid, 0)))
+                    % (uri, plugs, bank, lab, fid, fi, k + OFFSET.get(fid, 0)))
 
     # The banks and presets are declared in manifest.ttl too (the LV2 preset convention): lilv 0.28 (Alpine / Nura) relates a
     # plugin to its presets only through the manifest, and zynthian found none when they were only in presets.ttl.
+    for fid, (uri, slots, groups) in param_uris.items():   # the firmwares' own URIs: the same binary and widget
+        man += ("\n<%s>\n    a lv2:Plugin ;\n    lv2:binary <fm1player.so> ;\n    rdfs:seeAlso <fm1player_%s.ttl> ,\n"
+                "                 <presets.ttl> ;\n    ui:ui <http://zynthian.org/zyngui/fm1player> .\n" % (uri, fid))
     for fi, fid in enumerate(ids):
+        plugs = "<urn:fm1player:lv2>" + (" , <%s>" % param_uris[fid][0] if fid in param_uris else "")
         # (lv2:appliesTo here too: zynthian finds a plugin's banks through it; without it, it shows the presets' bank URIs)
-        man += ("\n<urn:fm1player:bank:%s> a pset:Bank ; lv2:appliesTo <urn:fm1player:lv2> ; rdfs:label \"%s\" ;\n"
-                "    rdfs:seeAlso <presets.ttl> .\n" % (fid, NAMES.get(fid, fid)))
+        man += ("\n<urn:fm1player:bank:%s> a pset:Bank ; lv2:appliesTo %s ; rdfs:label \"%s\" ;\n"
+                "    rdfs:seeAlso <presets.ttl> .\n" % (fid, plugs, NAMES.get(fid, fid)))
         for k in range(COUNT.get(fid, DEFAULT_COUNT)):
-            man += "<urn:fm1player:preset:%s:%03d> a pset:Preset ; lv2:appliesTo <urn:fm1player:lv2> ; rdfs:seeAlso <presets.ttl> .\n" % (fid, k)
+            man += "<urn:fm1player:preset:%s:%03d> a pset:Preset ; lv2:appliesTo %s ; rdfs:seeAlso <presets.ttl> .\n" % (fid, k, plugs)
     open(os.path.join(outdir, "presets.ttl"), "w").write(ttl)
     open(os.path.join(outdir, "manifest.ttl"), "w").write(man)
     print("banks:", len(ids), "presets:", sum(COUNT.get(i, DEFAULT_COUNT) for i in ids))
