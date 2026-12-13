@@ -6,7 +6,8 @@
 # with two Linux adjustments, made on a copy: a linker version script for the exported symbol, and a no-op os/lock.h
 # (the core contract runs every core on one thread, so the macOS lock has nothing to exclude).
 #
-#   sh build_cores.sh                      choralroot coralflower felucca fmini grimm
+#   sh build_cores.sh                      choralroot coralflower felucca fmini grimm frodhes ghoulbox jiant minitone
+#                                          obervave skiff
 #   sh build_cores.sh choralroot fmini     only those
 #   sh build_cores.sh myid=felucca_web/core_myid.cmake:cores-submodule-name    any other FM1VST core
 # Needs: git cmake build-essential python3 python3-pil python3-fonttools   (apt install ...)
@@ -21,7 +22,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=${FM1VST_SRC:-$HERE/fm1vst-src}
 BLD=$HERE/cores-build
 sh "$HERE/tools/fetch_sources.sh" fm1vst
-[ $# -gt 0 ] || set -- choralroot coralflower felucca fmini grimm
+[ $# -gt 0 ] || set -- choralroot coralflower felucca fmini grimm frodhes ghoulbox jiant minitone obervave skiff
 CMAKES=""; SUBS=""; PINNED=""
 for a in "$@"; do
     case "$a" in
@@ -30,6 +31,12 @@ for a in "$@"; do
         felucca)     C=felucca_web/core_felucca.cmake; S=Felucca ;;
         fmini)       C=felucca_web/core_fmini.cmake; S=fmini-1 ;;
         grimm)       C=dinghy/core_grimm.cmake; S=grimm ;;
+        frodhes)     C=dinghy/core_frodhes.cmake; S=frodhes ;;
+        ghoulbox)    C=felucca_web/core_ghoulbox.cmake; S=ghoulbox-fm1-dungeon-synth ;;
+        jiant)       C=felucca_web/core_jiant.cmake; S=JIANT ;;
+        minitone)    C=felucca_web/core_minitone.cmake; S=Mini-Tone ;;
+        obervave)    C=dinghy/core_obervave.cmake; S=obervave ;;
+        skiff)       C=felucca_web/core_skiff.cmake; S=skiff ;;
         *=*:*)       C=${a#*=}; C=${C%%:*}; S=${a##*:} ;;
         *) echo "unknown core $a"; exit 1 ;;
     esac

@@ -1,12 +1,13 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Ronald Summers and contributors
-# Builds four more cores into ./cores, from each firmware's own source, at the commits pinned in firmware-sources.txt:
+# Builds five more cores into ./cores, from each firmware's own source, at the commits pinned in firmware-sources.txt:
 #   echofield     https://github.com/Philip-Bos/echofield-fm1   (fm1-base app: its browser emulator, built natively)
+#   mightyarp     https://github.com/NickCulbertson/FM1-Mighty-Arp (same)
 #   mutabledreams https://github.com/kidbee85-beep/mutable-dreams (same)
 #   vector37      https://github.com/genkigenki/Vector37        (its FM-1 panel simulation)
 #   zen1          https://github.com/aceyprime/zen-1            (its firmware app + a platform layer)
-#   sh build_extra_cores.sh                 all four
+#   sh build_extra_cores.sh                 all five
 #   sh build_extra_cores.sh zen1 vector37   only those
 # Needs: git build-essential python3 python3-pil python3-fonttools   (apt install ...)
 # FM1_NO_FETCH=1: no git: the trees are already in extra-src/ (firmware-sources.txt's paths), e.g. from source archives.
@@ -16,7 +17,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$HERE/extra-src
 OUT=$HERE/cores
 mkdir -p "$SRC" "$OUT"
-[ $# -gt 0 ] || set -- echofield mutabledreams vector37 zen1
+[ $# -gt 0 ] || set -- echofield mightyarp mutabledreams vector37 zen1
 
 CC=${CC:-cc}
 # fetch CORE: its pinned trees (tools/fetch_sources.sh); sets COMMIT (the firmware's pinned commit) and SHORT
@@ -33,6 +34,12 @@ for c in "$@"; do
         python3 "$HERE/webcore/build_webcore.py" "$SRC/echofield" echofield "Echofield" "$SHORT" \
             "https://github.com/Philip-Bos/echofield-fm1" "MIT AND MPL-2.0" "$OUT" \
             "Echofield by Philip Bos (MIT). Built on fm1-base and felucca-bsp (MPL-2.0); fonts SIL OFL 1.1."
+        ;;
+    mightyarp)
+        fetch mightyarp
+        python3 "$HERE/webcore/build_webcore.py" "$SRC/mightyarp" mightyarp "Mighty Arp" "$SHORT" \
+            "https://github.com/NickCulbertson/FM1-Mighty-Arp" "MPL-2.0" "$OUT" \
+            "Mighty Arp by Nick Culbertson (Moby Pixel), MPL-2.0. Built on fm1-base (Charles Vestal) and felucca-bsp (Hugelton Instruments), MPL-2.0; fonts Barlow Semi Condensed and Terminus, SIL OFL 1.1."
         ;;
     mutabledreams)
         fetch mutabledreams

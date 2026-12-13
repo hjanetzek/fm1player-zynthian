@@ -5,14 +5,14 @@
 # firmware-sources.txt; FM1_NO_FETCH=1: no download, the trees are already at its paths), builds it as a core, then the
 # plugin bundle. The Firmware port lists exactly the
 # cores built here.
-#   sh build.sh                      all nine
+#   sh build.sh                      all of them (sh build.sh --list)
 #   sh build.sh zen1 grimm           only those
 #   sh build.sh --list               the names
 # Needs: git build-essential cmake python3 python3-pil python3-fonttools lv2-dev   (apt install ...)
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
-VST="choralroot coralflower felucca fmini grimm"
-EXTRA="echofield mutabledreams vector37 zen1"
+VST="choralroot coralflower felucca fmini grimm frodhes ghoulbox jiant minitone obervave skiff"
+EXTRA="echofield mightyarp mutabledreams vector37 zen1"
 if [ "$1" = "--list" ]; then echo $VST $EXTRA; exit 0; fi
 [ $# -gt 0 ] || set -- $VST $EXTRA
 V=""; E=""
