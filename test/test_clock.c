@@ -8,7 +8,8 @@
  *     <= 1 ms jitter, a tempo change, a locate while rolling (FC, F2, FB on the next sixteenth), Stop (FC), a start
  *     elsewhere than 0 (F2 + FB), incoming realtime messages ignored
  *   - Clock = Off: no clock; Clock = MIDI in: the input's F8 / FA / FB / FC / F2 reach the core, at their frames
- *   ./test_clock ../fm1player.so [rate] [timing]      exit 1 on a failure; "timing": only the first part */
+ *   - Latency = Low ("low"): the same, with the core run inline in run() (the plugin says it has it: debug 7)
+ *   ./test_clock ../fm1player.so [rate] [timing] [low]      exit 1 on a failure; "timing": only the first part */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,8 +27,9 @@
 #include <lv2/midi/midi.h>
 #include <lv2/time/time.h>
 
-#define NPORT 68
+#define NPORT 69
 #define P_CLOCK 67
+#define P_LATENCY 68
 #define PERIOD 256
 enum { CLK_OFF, CLK_TRANSPORT, CLK_MIDI };
 
@@ -386,9 +388,13 @@ int main(int argc, char **argv)
     LV2_URID_Map map = {0, map_cb};
     LV2_Feature fmap = {LV2_URID__map, &map};
     const LV2_Feature *feats[] = {&fmap, 0};
-    int i, only_timing = argc > 3 && !strcmp(argv[3], "timing");
+    int i, only_timing = 0, low = 0;
     struct timespec now;
     shm_dir_setup();
+    for (i = 3; i < argc; i++) {
+        only_timing |= !strcmp(argv[i], "timing");
+        low |= !strcmp(argv[i], "low");
+    }
     if (argc > 2) rate = atof(argv[2]);
     dl = dlopen(argc > 1 ? argv[1] : "../fm1player.so", RTLD_NOW);
     if (!dl) { fprintf(stderr, "%s\n", dlerror()); return 2; }
@@ -412,24 +418,31 @@ int main(int argc, char **argv)
     d->connect_port(h, 0, &seq);
     d->connect_port(h, 1, L);
     d->connect_port(h, 2, R);
-    for (i = 3; i < NPORT && (!only_timing || i < 67); i++) {
+    for (i = 3; i < NPORT; i++) {
+        if (only_timing && i == P_CLOCK)
+            continue;                                       /* (the timing part: no Clock port, as before it existed) */
         ctl[i] = i == 3 ? 0.7f : ((i >= 5 && i < 11) || i == 25) ? 64.f : 0.f;
         d->connect_port(h, i, &ctl[i]);
     }
     ctl[P_CLOCK] = CLK_OFF;
+    ctl[P_LATENCY] = low ? 1.f : 0.f;
     d->activate(h);
     clock_gettime(CLOCK_MONOTONIC, &now);
     t_wall = now.tv_sec + now.tv_nsec * 1e-9;
     tp.changed = 0;                                         /* (no transport yet: the timing part runs without one) */
     seconds(3.0);                                           /* power-on (and the boot time, after which the clock would
                                                              * tell the firmware the transport) */
-    printf("rate %.0f Hz, %d frames a period\n", rate, PERIOD);
+    printf("rate %.0f Hz, %d frames a period, Latency %s\n", rate, PERIOD, low ? "Low" : "Safe");
+    if (fpdbg)
+        CHECK(fpdbg(7) == low, "the core is run by %s", low ? "run() (Low)" : "the worker (Safe)");
     test_timing();
     if (only_timing) goto done;
     test_transport();
     test_off_and_midi_in();
     if (fpdbg)
         CHECK(fpdbg(5) == 0, "nothing reached the core after its device ms (%d late)", fpdbg(5));
+    if (fpdbg && low)
+        printf("  (Low: %d periods took longer than a period)\n", fpdbg(6));
 done:
     d->deactivate(h);
     d->cleanup(h);

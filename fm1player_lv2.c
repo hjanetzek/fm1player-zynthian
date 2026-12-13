@@ -56,9 +56,11 @@ enum {
     C_HOLD0,                                            /* 14 momentary buttons: held while 1 */
     C_KEY0 = C_HOLD0 + FM1P_NB,                         /* 27 keys: 0 up, 1..127 held with that velocity */
     C_CLOCK = C_KEY0 + FM1P_NKEY,                       /* the MIDI clock the firmware gets: CLK_* */
+    C_LATENCY,                                          /* who runs the core: LAT_SAFE the worker (a 35 ms ring), LAT_LOW run() */
     FP_NPORT
 };
 enum { CLK_OFF, CLK_TRANSPORT, CLK_MIDI };              /* the Clock port: none / made from the host's transport / the MIDI input's */
+enum { LAT_SAFE, LAT_LOW };                             /* the Latency port (see "who runs the core") */
 #define FP_NCTL (FP_NPORT - C_LEVEL)
 /* The firmware and the patch are not ports: a bank/preset (LV2 state) sets them, see fp_state_save/fp_state_restore. */
 static const uint8_t fp_enc_role[6] = {FM1P_E_SELECT, FM1P_E_ALGO, FM1P_E_K1, FM1P_E_K2, FM1P_E_K3, FM1P_E_K4};   /* Zynthian shows 4 controls a page: Level, Notes, Select, Algorithm; then the 4 knobs */
@@ -345,16 +347,16 @@ static void fp_publish_off(void)
     fp_publish_raw(black, &pb);
 }
 
-static void fp_publish(const fm1core_t *c, const fp_panel_t *pb, uint32_t now_ms, int force)
+static void fp_publish(const uint16_t *lcd, const fp_panel_t *pb, uint32_t now_ms, int force)
 {
     static uint16_t prev[240 * 240];
     static fp_panel_t prev_pb;
     static uint32_t last_ms;
     if (!fp_shm)
         return;
-    if (!force && !memcmp(prev, c->panel->lcd, sizeof prev) && !memcmp(&prev_pb, pb, sizeof prev_pb) && now_ms - last_ms < 1000u)
+    if (!force && !memcmp(prev, lcd, sizeof prev) && !memcmp(&prev_pb, pb, sizeof prev_pb) && now_ms - last_ms < 1000u)
         return;                                          /* unchanged (a heartbeat each second of device time) */
-    memcpy(prev, c->panel->lcd, sizeof prev);
+    memcpy(prev, lcd, sizeof prev);
     prev_pb = *pb;
     last_ms = now_ms;
     fp_publish_raw(prev, pb);
@@ -772,163 +774,300 @@ static void fp_run_ms(fp_dev_t *d)                       /* engine/device.cpp De
     BS_PART(3, bt);
 }
 
+/* ---------------------------------------------------- who runs the core --- */
+/* Latency = Safe: the worker runs the core and keeps AR_TARGET frames ahead in the ring. Latency = Low: run() runs it
+ * inline, each period the device ms that fall due, and keeps only what the period takes in the ring; the worker is then
+ * the helper for what must not happen on the audio thread (the screen's conversion into the shm, flash saves, loading
+ * and reloading a firmware). The core belongs to one thread at a time (fm1core.h's contract): fp_owner says which. The
+ * worker hands it over at a device-ms boundary (between two of its device ms, never inside one); run() hands it back at
+ * the start of a period (before it ticks), when Latency goes back to Safe, a firmware is to be loaded, or the one
+ * running halted. Each side reads fp_owner (acquire) before it touches the core and stops touching it before it stores
+ * the other's value (release), so a device ms is never ticked twice or by two threads. */
+enum { OWN_WORKER, OWN_RUN };
+static int fp_owner;                                     /* (atomic) */
+static volatile int fp_low_want;                         /* run(): the Latency port says Low */
+static fp_dev_t fp_d;                                    /* the device: its owner's */
+static int fp_cur = -1;                                  /* the core loaded: index (the worker's, read by run() in Low) */
+static uint32_t fp_last_pub, fp_last_chk;                /* the device ms of the last screen publish / flash check */
+static volatile uint32_t fp_low_late;                    /* Low: periods whose inline device ms took longer than the period */
+#define FP_LAT_LOW (2u * FM1P_BLOCK + 2u * 45u)          /* Low: device samples from an event to the firmware (7.8 ms) */
+
+/* Low: the screen goes to the worker through a staging copy (a seqlock: run() writes, the worker copies it out and keeps
+ * the copy only if the sequence did not move meanwhile), which converts and publishes it as in Safe */
+static uint16_t fp_stage_lcd[240 * 240];
+static fp_panel_t fp_stage_pb;
+static uint32_t fp_stage_ms, fp_stage_seq;              /* (seq atomic: odd while run() writes) */
+static void fp_stage_screen(const fp_dev_t *d, const fp_panel_t *pb)
+{
+    uint32_t q = __atomic_load_n(&fp_stage_seq, __ATOMIC_RELAXED);
+    __atomic_store_n(&fp_stage_seq, q + 1u, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    memcpy(fp_stage_lcd, d->c->panel->lcd, sizeof fp_stage_lcd);
+    fp_stage_pb = *pb;
+    fp_stage_ms = d->ms;
+    __atomic_store_n(&fp_stage_seq, q + 2u, __ATOMIC_RELEASE);
+}
+/* Low: a flash save the worker does from a consistent copy of the flash (run() counts fp_core_seq up before and after
+ * its inline device ms: odd while it runs the core; a copy taken while it stayed even and unchanged is consistent) */
+static uint32_t fp_core_seq;                             /* (atomic) */
+static uint8_t *fp_flash_mem;                            /* the core's flash (c->flash(), read at power-on) */
+static volatile int fp_flash_req;                        /* run() -> worker: save it (with this patch index) */
+static volatile int32_t fp_flash_req_pos;
+
+/* one device ms on the device's owner: the commands due, the clock, the screen every 16 ms, the flash every 2 s.
+ * low: run()'s (inline): no I/O here, the screen and the flash are handed to the worker */
+static void fp_dev_step(fp_dev_t *d, int low)
+{
+    uint32_t i;
+#ifdef FM1_BURST_STATS
+    const double w0 = BS_NOW(), c0 = fp_bs_now(CLOCK_THREAD_CPUTIME_ID);
+    memset(fp_bs_part, 0, sizeof fp_bs_part);
+#endif
+    /* the commands due by this device ms (the sample it starts at), in the order they came */
+    const uint32_t now = d->base + (uint32_t)((uint64_t)d->ms * FM1P_FS / 1000u);
+    while (__atomic_load_n(&fp_qr, __ATOMIC_RELAXED) != __atomic_load_n(&fp_qw, __ATOMIC_ACQUIRE)) {
+        uint32_t r = __atomic_load_n(&fp_qr, __ATOMIC_RELAXED);
+        const fp_cmd_t *c = &fp_q[r % CQ];
+        int32_t early = (int32_t)(c->due - now);
+        if (early > 0)
+            break;
+        if (early < -(int32_t)(FM1P_FS / 1000u) && d->ms > 0u)
+            fp_late++;
+        /* (clock pulses more than 20 ms late, e.g. those queued while a firmware loaded, are dropped: a burst of
+         * them would read as a wild tempo) */
+        if (!(c->kind == K_MIDI && (uint32_t)c->v == 0xF80Fu && early < -20 * (int32_t)(FM1P_FS / 1000u)))
+            fp_do(d, c);
+        __atomic_store_n(&fp_qr, r + 1u, __ATOMIC_RELEASE);
+    }
+    if (d->btn_held) {
+        uint32_t was = d->btn_held;
+        for (i = 0; i < FM1P_NB; i++)
+            if ((d->btn_held >> i & 1u) && (int32_t)(d->ms - d->btn_release[i]) >= 0)
+                d->btn_held &= ~(1u << i);
+        if (was != d->btn_held)
+            fp_apply_buttons(d);
+    }
+    fp_run_ms(d);
+    fp_dev_ms = d->ms;
+    if (d->ms == d->boot_ms)
+        fp_ready_boots = fp_boots;
+    if (d->ms - fp_last_pub >= 16u) {
+        fp_panel_t pb;
+        double bt = BS_NOW();
+        fp_last_pub = d->ms;
+        fp_panel_fill(d, &pb);
+        if (low)
+            fp_stage_screen(d, &pb);
+        else
+            fp_publish(d->c->panel->lcd, &pb, d->ms, 0);
+        BS_PART(4, bt);
+    }
+    if (d->ms - fp_last_chk >= 2000u) {                  /* sounds / settings the firmware saved: keep them */
+        fp_last_chk = d->ms;
+        const uint32_t dirty = d->c->flash_dirty ? d->c->flash_dirty() : d->saved_dirty;
+        if (dirty != d->saved_dirty) {
+            if (!low) {
+                d->saved_dirty = dirty;
+                fp_flash_save(d->c, d->flash_path);
+                fp_pos_save(d);
+            } else if (fp_flash_mem && !fp_flash_req) {   /* (still saving the last one: at the next check) */
+                d->saved_dirty = dirty;
+                fp_flash_req_pos = d->preset_at;
+                fp_flash_req = 1;
+            }
+        }
+    }
+#ifdef FM1_BURST_STATS
+        {
+            const double w = BS_NOW() - w0, cpu = fp_bs_now(CLOCK_THREAD_CPUTIME_ID) - c0;
+            uint32_t b = (uint32_t)(w / BURST_BIN_US);
+            int k;
+            fp_bs.hist[b < BURST_NBIN ? b : BURST_NBIN - 1u]++;
+            fp_bs.n++;
+            fp_bs.n_frame += (uint64_t)fp_bs_frame;
+            fp_bs.sum_us += w;
+            fp_bs.sum_cpu_us += cpu;
+            for (k = 0; k < 5; k++)
+                fp_bs.part_us[k] += fp_bs_part[k];
+            if (fp_bs_part[1] > fp_bs.max_frame_part_us)
+                fp_bs.max_frame_part_us = fp_bs_part[1];
+            if (fp_bs_part[2] > fp_bs.max_idle_part_us)
+                fp_bs.max_idle_part_us = fp_bs_part[2];
+            if (fp_bs_part[4] > fp_bs.max_publish_us)
+                fp_bs.max_publish_us = fp_bs_part[4];
+            fp_bs_period(d->ms - 1u, cpu, fp_bs_frame);
+            if (w > fp_bs.max_us) {
+                fp_bs.max_us = w;
+                fp_bs.max_cpu_us = cpu;
+                memcpy(fp_bs.max_part_us, fp_bs_part, sizeof fp_bs_part);
+                fp_bs.max_ms = d->ms - 1u;
+                fp_bs.max_frame = fp_bs_frame;
+            }
+            fp_bs.debt_us += w - 1000.0;
+            if (fp_bs.debt_us > 0) {
+                if (++fp_bs.behind > fp_bs.max_behind)
+                    fp_bs.max_behind = fp_bs.behind;
+                if (fp_bs.debt_us > fp_bs.max_debt_us)
+                    fp_bs.max_debt_us = fp_bs.debt_us;
+            } else {
+                fp_bs.debt_us = 0;
+                fp_bs.behind = 0;
+            }
+            if (w > 1000.0) {
+                if (++fp_bs.over > fp_bs.max_over)
+                    fp_bs.max_over = fp_bs.over;
+            } else {
+                fp_bs.over = 0;
+            }
+        }
+#endif
+}
+
+/* Low, on the worker: publish what run() staged, save the flash it asked for */
+static void fp_helper(void)
+{
+    static uint16_t lcd[240 * 240];
+    static fp_panel_t pb;
+    static uint32_t done_seq;
+    uint32_t q = __atomic_load_n(&fp_stage_seq, __ATOMIC_ACQUIRE), ms;
+    if (q != done_seq && !(q & 1u)) {
+        memcpy(lcd, fp_stage_lcd, sizeof lcd);
+        pb = fp_stage_pb;
+        ms = fp_stage_ms;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&fp_stage_seq, __ATOMIC_RELAXED) == q) {
+            done_seq = q;
+            fp_publish(lcd, &pb, ms, 0);
+        }
+    }
+    if (fp_flash_req && fp_flash_mem) {
+        uint8_t *buf = (uint8_t *)malloc(fp_d.c->flash_size);
+        int tries;
+        for (tries = 0; buf && tries < 50; tries++) {
+            uint32_t a = __atomic_load_n(&fp_core_seq, __ATOMIC_ACQUIRE);
+            if (!(a & 1u)) {
+                memcpy(buf, fp_flash_mem, fp_d.c->flash_size);
+                __atomic_thread_fence(__ATOMIC_ACQUIRE);
+                if (__atomic_load_n(&fp_core_seq, __ATOMIC_RELAXED) == a)
+                    break;
+            }
+            usleep(300);
+        }
+        if (buf && tries < 50) {
+            char tmp[900];
+            FILE *f;
+            snprintf(tmp, sizeof tmp, "%s.tmp", fp_d.flash_path);
+            if ((f = fopen(tmp, "wb"))) {
+                if (fwrite(buf, 1, fp_d.c->flash_size, f) == fp_d.c->flash_size && fclose(f) == 0)
+                    rename(tmp, fp_d.flash_path);
+                else
+                    unlink(tmp);
+            }
+            if (fp_d.keeps_patch) {
+                char pp[900];
+                fp_pos_path(&fp_d, pp, sizeof pp);
+                if ((f = fopen(pp, "w"))) {
+                    fprintf(f, "%d\n", (int)fp_flash_req_pos);
+                    fclose(f);
+                }
+            }
+        }
+        free(buf);
+        fp_flash_req = 0;
+    }
+}
+
+static void fp_sleep_ms(void)
+{
+    struct timespec nx;
+    clock_gettime(CLOCK_MONOTONIC, &nx);
+    nx.tv_nsec += 1000000L;
+    if (nx.tv_nsec >= 1000000000L) {
+        nx.tv_nsec -= 1000000000L;
+        nx.tv_sec++;
+    }
+    clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &nx, 0);
+#ifdef FM1_BURST_STATS
+    {   /* the wake-up's lateness; and a sleeping worker owes nothing (the debt counts work only) */
+        double late = BS_NOW() - ((double)nx.tv_sec * 1e6 + (double)nx.tv_nsec * 1e-3);
+        if (late > fp_bs.max_wake_late_us)
+            fp_bs.max_wake_late_us = late;
+        fp_bs.debt_us = 0;
+        fp_bs.behind = 0;
+        fp_bs.over = 0;
+    }
+#endif
+}
+
 static void *fp_worker(void *arg)
 {
-    fp_dev_t d;
-    uint32_t last_pub = 0, last_chk = 0;
-    int cur = -1;
-    struct timespec nx;
+    fp_dev_t *d = &fp_d;
     (void)arg;
-    memset(&d, 0, sizeof d);
     while (!fp_stop) {
-        uint32_t fill = __atomic_load_n(&fp_aw, __ATOMIC_RELAXED) - __atomic_load_n(&fp_ar, __ATOMIC_ACQUIRE);
-        int want = fp_want;
-        if (want >= fp_ncores)
-            want = fp_ncores - 1;
-        if (want >= 0 && (want != cur || (d.c && d.c->halted && d.c->halted()))) {
-#ifdef FM1_BURST_STATS
-            double bo = BS_NOW();
-#endif
-            fp_dev_close(&d);                            /* (a halted firmware rebooted itself: power it on again) */
-            fp_booted = 0;
-            fp_boots++;
-            fp_publish_off();
-            cur = want;                                  /* a core that fails to load is not retried until the port changes */
-#ifdef FM1_BURST_STATS
-            fp_bs.primed = 0;
-            fp_bs.boots++;
-#endif
-            if (fp_dev_open(&d, want)) {
-                fp_booted = 1;
-                last_pub = last_chk = 0;
-            }
-#ifdef FM1_BURST_STATS
-            fp_bs.open_us = BS_NOW() - bo;
-#endif
-        }
+        uint32_t fill;
+        int want;
 #ifdef FM1_BURST_STATS
         if (fp_bs_reset) {
             fp_bs_worker_reset();
             fp_bs_reset = 0;
         }
-        if (d.c && fill >= AR_TARGET)
-            fp_bs.primed = 1;
 #endif
-        if (d.c && fill < AR_TARGET) {
-            uint32_t i;
+        if (__atomic_load_n(&fp_owner, __ATOMIC_ACQUIRE) == OWN_RUN) {   /* Low: run() has the core; the helper's work */
+            fp_helper();
+            fp_sleep_ms();
+            continue;
+        }
+        if (fp_flash_req)                                /* (a save asked for in Low, not done before the hand-back) */
+            fp_helper();
+        fill = __atomic_load_n(&fp_aw, __ATOMIC_RELAXED) - __atomic_load_n(&fp_ar, __ATOMIC_ACQUIRE);
+        want = fp_want;
+        if (want >= fp_ncores)
+            want = fp_ncores - 1;
+        if (want >= 0 && (want != fp_cur || (d->c && d->c->halted && d->c->halted()))) {
 #ifdef FM1_BURST_STATS
-            const double w0 = BS_NOW(), c0 = fp_bs_now(CLOCK_THREAD_CPUTIME_ID);
-            memset(fp_bs_part, 0, sizeof fp_bs_part);
+            double bo = BS_NOW();
 #endif
-            /* the commands due by this device ms (the sample it starts at), in the order they came */
-            const uint32_t now = d.base + (uint32_t)((uint64_t)d.ms * FM1P_FS / 1000u);
-            while (__atomic_load_n(&fp_qr, __ATOMIC_RELAXED) != __atomic_load_n(&fp_qw, __ATOMIC_ACQUIRE)) {
-                uint32_t r = __atomic_load_n(&fp_qr, __ATOMIC_RELAXED);
-                const fp_cmd_t *c = &fp_q[r % CQ];
-                int32_t early = (int32_t)(c->due - now);
-                if (early > 0)
-                    break;
-                if (early < -(int32_t)(FM1P_FS / 1000u) && d.ms > 0u)
-                    fp_late++;
-                /* (clock pulses more than 20 ms late, e.g. those queued while a firmware loaded, are dropped: a burst of
-                 * them would read as a wild tempo) */
-                if (!(c->kind == K_MIDI && (uint32_t)c->v == 0xF80Fu && early < -20 * (int32_t)(FM1P_FS / 1000u)))
-                    fp_do(&d, c);
-                __atomic_store_n(&fp_qr, r + 1u, __ATOMIC_RELEASE);
-            }
-            if (d.btn_held) {
-                uint32_t was = d.btn_held;
-                for (i = 0; i < FM1P_NB; i++)
-                    if ((d.btn_held >> i & 1u) && (int32_t)(d.ms - d.btn_release[i]) >= 0)
-                        d.btn_held &= ~(1u << i);
-                if (was != d.btn_held)
-                    fp_apply_buttons(&d);
-            }
-            fp_run_ms(&d);
-            fp_dev_ms = d.ms;
-            if (d.ms == d.boot_ms)
-                fp_ready_boots = fp_boots;
-            if (d.ms - last_pub >= 16u) {
-                fp_panel_t pb;
-                double bt = BS_NOW();
-                last_pub = d.ms;
-                fp_panel_fill(&d, &pb);
-                fp_publish(d.c, &pb, d.ms, 0);
-                BS_PART(4, bt);
-            }
-            if (d.ms - last_chk >= 2000u) {              /* sounds / settings the firmware saved: keep them */
-                last_chk = d.ms;
-                if (d.c->flash_dirty && d.c->flash_dirty() != d.saved_dirty) {
-                    d.saved_dirty = d.c->flash_dirty();
-                    fp_flash_save(d.c, d.flash_path);
-                    fp_pos_save(&d);
-                }
+            fp_dev_close(d);                             /* (a halted firmware rebooted itself: power it on again) */
+            fp_flash_mem = 0;
+            fp_booted = 0;
+            fp_boots++;
+            fp_publish_off();
+            fp_cur = want;                               /* a core that fails to load is not retried until the port changes */
+#ifdef FM1_BURST_STATS
+            fp_bs.primed = 0;
+            fp_bs.boots++;
+#endif
+            if (fp_dev_open(d, want)) {
+                fp_booted = 1;
+                fp_last_pub = fp_last_chk = 0;
+                fp_flash_mem = d->c->flash ? d->c->flash() : 0;
             }
 #ifdef FM1_BURST_STATS
-            {
-                const double w = BS_NOW() - w0, cpu = fp_bs_now(CLOCK_THREAD_CPUTIME_ID) - c0;
-                uint32_t b = (uint32_t)(w / BURST_BIN_US);
-                int k;
-                fp_bs.hist[b < BURST_NBIN ? b : BURST_NBIN - 1u]++;
-                fp_bs.n++;
-                fp_bs.n_frame += (uint64_t)fp_bs_frame;
-                fp_bs.sum_us += w;
-                fp_bs.sum_cpu_us += cpu;
-                for (k = 0; k < 5; k++)
-                    fp_bs.part_us[k] += fp_bs_part[k];
-                if (fp_bs_part[1] > fp_bs.max_frame_part_us)
-                    fp_bs.max_frame_part_us = fp_bs_part[1];
-                if (fp_bs_part[2] > fp_bs.max_idle_part_us)
-                    fp_bs.max_idle_part_us = fp_bs_part[2];
-                if (fp_bs_part[4] > fp_bs.max_publish_us)
-                    fp_bs.max_publish_us = fp_bs_part[4];
-                fp_bs_period(d.ms - 1u, cpu, fp_bs_frame);
-                if (w > fp_bs.max_us) {
-                    fp_bs.max_us = w;
-                    fp_bs.max_cpu_us = cpu;
-                    memcpy(fp_bs.max_part_us, fp_bs_part, sizeof fp_bs_part);
-                    fp_bs.max_ms = d.ms - 1u;
-                    fp_bs.max_frame = fp_bs_frame;
-                }
-                fp_bs.debt_us += w - 1000.0;
-                if (fp_bs.debt_us > 0) {
-                    if (++fp_bs.behind > fp_bs.max_behind)
-                        fp_bs.max_behind = fp_bs.behind;
-                    if (fp_bs.debt_us > fp_bs.max_debt_us)
-                        fp_bs.max_debt_us = fp_bs.debt_us;
-                } else {
-                    fp_bs.debt_us = 0;
-                    fp_bs.behind = 0;
-                }
-                if (w > 1000.0) {
-                    if (++fp_bs.over > fp_bs.max_over)
-                        fp_bs.max_over = fp_bs.over;
-                } else {
-                    fp_bs.over = 0;
-                }
-            }
+            fp_bs.open_us = BS_NOW() - bo;
 #endif
             continue;
         }
-        clock_gettime(CLOCK_MONOTONIC, &nx);
-        nx.tv_nsec += 1000000L;
-        if (nx.tv_nsec >= 1000000000L) {
-            nx.tv_nsec -= 1000000000L;
-            nx.tv_sec++;
+        if (fp_low_want && d->c) {                       /* Latency = Low: hand the core to run(), at this ms boundary */
+            __atomic_store_n(&fp_owner, OWN_RUN, __ATOMIC_RELEASE);
+            continue;
         }
-        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &nx, 0);
 #ifdef FM1_BURST_STATS
-        {   /* the wake-up's lateness; and a sleeping worker owes nothing (the debt counts work only) */
-            double late = BS_NOW() - ((double)nx.tv_sec * 1e6 + (double)nx.tv_nsec * 1e-3);
-            if (late > fp_bs.max_wake_late_us)
-                fp_bs.max_wake_late_us = late;
-            fp_bs.debt_us = 0;
-            fp_bs.behind = 0;
-            fp_bs.over = 0;
-        }
+        if (d->c && fill >= AR_TARGET)
+            fp_bs.primed = 1;
 #endif
+        if (d->c && fill < AR_TARGET) {
+            fp_dev_step(d, 0);
+            continue;
+        }
+        fp_sleep_ms();
     }
-    fp_dev_close(&d);
+    /* (deactivate: run() is no longer called, the core is the worker's again) */
+    __atomic_store_n(&fp_owner, OWN_WORKER, __ATOMIC_RELEASE);
+    if (fp_flash_req)
+        fp_helper();
+    fp_dev_close(d);
+    fp_flash_mem = 0;
+    fp_cur = -1;
     return 0;
 }
 
@@ -964,6 +1103,7 @@ typedef struct {
     float pl, pr, nl, nr;
     int primed;
     uint32_t rd, last_due;                               /* fp_ar as run() began; the last due time given */
+    int low;                                             /* run() runs the core (Latency = Low, handed over) */
     char bundle[600];
 } fp_t;
 
@@ -989,7 +1129,7 @@ static void fp_pull(float *l, float *r)
  * queue stays in order (fp_ar stands still in an underrun) */
 static void fp_due_at(fp_t *z, uint32_t f)
 {
-    uint32_t due = z->rd + (uint32_t)lrint((double)f * z->ratio) + FP_LAT;
+    uint32_t due = z->rd + (uint32_t)lrint((double)f * z->ratio) + (z->low ? FP_LAT_LOW : FP_LAT);
     if ((int32_t)(due - z->last_due) < 0)
         due = z->last_due;
     z->last_due = fp_due = due;
@@ -1328,7 +1468,9 @@ static void fp_controls(fp_t *z)
         if (!z->cp[i])
             continue;
         v = *z->cp[i];
-        if (i == C_CLOCK - C_LEVEL) {
+        if (i == C_LATENCY - C_LEVEL) {
+            /* (read at the top of run(): fp_low_mode) */
+        } else if (i == C_CLOCK - C_LEVEL) {
             int mode = (int)lrintf(v);
             fp_clock_mode(z, mode < CLK_OFF || mode > CLK_MIDI ? CLK_TRANSPORT : mode);
         } else if (i == 0) {                                    /* Level -> the MASTER pot */
@@ -1365,6 +1507,46 @@ static void fp_controls(fp_t *z)
     z->have_last = 1;
 }
 
+/* Latency, at the top of run(): take the core from the worker (it hands it over at its next device-ms boundary) or give it
+ * back. Given back before this period ticks: Latency = Safe again, a firmware to load (the worker loads it; with Low still
+ * set it hands the new one over when it is up), or the one running halted (the worker powers it on again). */
+static void fp_low_mode(fp_t *z)
+{
+    const float *lp = z->cp[C_LATENCY - C_LEVEL];
+    int low = __atomic_load_n(&fp_owner, __ATOMIC_ACQUIRE) == OWN_RUN;
+    fp_low_want = lp && *lp >= 0.5f;
+    if (low) {
+        int want = fp_want;
+        if (want >= fp_ncores)
+            want = fp_ncores - 1;
+        if (!fp_low_want || (want >= 0 && want != fp_cur) || !fp_d.c || (fp_d.c->halted && fp_d.c->halted())) {
+            __atomic_store_n(&fp_owner, OWN_WORKER, __ATOMIC_RELEASE);
+            low = 0;
+        }
+    }
+    if (low && !z->low)                                  /* taken over: what the worker rendered ahead is dropped (a jump) */
+        __atomic_store_n(&fp_ar, __atomic_load_n(&fp_aw, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
+    z->low = low;
+}
+/* Low: the device ms that fall due, so that the ring holds what this period takes (at most a 128-frame block more). No
+ * I/O, no locks, no allocation: fp_dev_step(.., 1) stages the screen and asks the worker for flash saves. */
+static void fp_low_ticks(fp_t *z, uint32_t n)
+{
+    struct timespec t0, t1;
+    uint32_t need = z->ratio > 0.9999 && z->ratio < 1.0001 ? n : (uint32_t)ceil((double)n * z->ratio) + 2u, k = 0;
+    const uint32_t most = need / 44u + 8u;
+    uint32_t q = __atomic_load_n(&fp_core_seq, __ATOMIC_RELAXED);
+    clock_gettime(CLOCK_MONOTONIC, &t0);                 /* (vDSO: no syscall) */
+    __atomic_store_n(&fp_core_seq, q + 1u, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    while (__atomic_load_n(&fp_aw, __ATOMIC_RELAXED) - __atomic_load_n(&fp_ar, __ATOMIC_RELAXED) < need && k++ < most)
+        fp_dev_step(&fp_d, 1);
+    __atomic_store_n(&fp_core_seq, q + 2u, __ATOMIC_RELEASE);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    if ((double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9 > (double)n / z->rate)
+        fp_low_late++;                                   /* (late: audible, as any synth's overrun; no fallback) */
+}
+
 #ifdef FM1_BURST_STATS
 static void fp_run_cb0(LV2_Handle h, uint32_t n);
 static void fp_run_cb(LV2_Handle h, uint32_t n)
@@ -1385,6 +1567,7 @@ static void fp_run_cb(LV2_Handle h, uint32_t n)
 {
     fp_t *z = (fp_t *)h;
     uint32_t o;
+    fp_low_mode(z);
     z->rd = __atomic_load_n(&fp_ar, __ATOMIC_ACQUIRE);
     z->tr.frame = 0;
     fp_due_at(z, 0);
@@ -1404,6 +1587,8 @@ static void fp_run_cb(LV2_Handle h, uint32_t n)
         }
     }
     fp_clk_advance(z, n);
+    if (z->low)
+        fp_low_ticks(z, n);
     if (!z->out[0] || !z->out[1])
         return;
     if (z->ratio > 0.9999 && z->ratio < 1.0001) {
@@ -1517,6 +1702,8 @@ LV2_SYMBOL_EXPORT int fm1player_debug(int what)
     if (what == 3) return fp_loaded;
     if (what == 4) return fp_ncores;
     if (what == 5) return (int)fp_late;
+    if (what == 6) return (int)fp_low_late;
+    if (what == 7) return __atomic_load_n(&fp_owner, __ATOMIC_ACQUIRE);
     return -999;
 }
 #ifdef FM1_BURST_STATS

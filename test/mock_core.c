@@ -5,9 +5,12 @@
  * the ms of the tick that follows),
  * logs every change of the held keys / buttons with the device ms and the key velocities (/tmp/kb/panel.log), and lights
  * its LEDs from a fixed pattern (led[col][line] = 1 + 4 col + line, PLAY green 77) through a keymap of its own, so a test
- * can check the plugin's panel block. Its buttons are wired in reverse (btn_id[label] = 13 - label). */
+ * can check the plugin's panel block. Its buttons are wired in reverse (btn_id[label] = 13 - label). For test_latency.c it
+ * checks the device clock: /tmp/kb/tick.log gets a line "ms thread" each time another thread ticks it, and "BAD ms want"
+ * when a tick is not the one after the last (a double tick or a gap). */
 #include <stdio.h>
 #include <string.h>
+#include <pthread.h>
 #include "fm1core.h"
 static fm1panel_t cp;
 static void m_options(const char *p, int a, int b, int c) { (void)p, (void)a, (void)b, (void)c; }
@@ -26,6 +29,20 @@ static uint32_t next_ms;                                  /* the device ms of th
 static void m_tick(uint32_t ms)
 {
     static uint32_t pb;
+    static pthread_t who;
+    static int ticked;
+    if (!ticked || ms != next_ms || !pthread_equal(who, pthread_self())) {
+        FILE *f = fopen("/tmp/kb/tick.log", "a");
+        if (f) {
+            if (ticked && ms != next_ms)
+                fprintf(f, "BAD %u %u\n", ms, next_ms);
+            if (!ticked || !pthread_equal(who, pthread_self()))
+                fprintf(f, "%u %lu\n", ms, (unsigned long)pthread_self());
+            fclose(f);
+        }
+        who = pthread_self();
+        ticked = 1;
+    }
     next_ms = ms + 1u;
     int e;
     uint32_t b;

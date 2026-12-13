@@ -13,7 +13,9 @@
  *   preset   a patch change (the LV2 state, as zynthian's preset list) every 4 s, notes beside
  *   knobs    the knob ports turned (K1..K4, now and then Select and Algorithm): the screen redraws; notes beside
  *   seq      Clock = Transport at 120 BPM (time:Position, as jalv sends it); the second half with PLAY pressed
- *   ./core_burst ../fm1player-burst.so <core id> [-p 256] [-r 48000] [-t 60] [-b 10] [-f 83] [-P boot,idle,...]
+ *   ./core_burst [-p 256] [-r 48000] [-t 60] [-b 10] [-f 83] [-P boot,idle,...] [-L] ../fm1player-burst.so <core id>
+ * (options first: musl's getopt stops at the first operand). -L: Latency = Low, the core runs inline in run(); low_late
+ * counts the periods whose inline device ms took longer than the period (an xrun in JACK), owner says who ran it.
  * Prints one line per phase (key=value), with the device ms of each host period summed (pcpu: their thread CPU time;
  * pcore: tick + frame + idle + audio, wall): what running the core inline in run() would cost. $FM1_CORES: the cores folder; $FM1_DATA: the flash folder (a copy: the
  * firmwares' flash is written); $FM1_AR_TARGET: the ring's target in frames (44.1 kHz) instead of 1536.
@@ -42,7 +44,7 @@
 #include "../fm1core.h"
 #include "../fm1burst.h"
 
-#define NPORT 68
+#define NPORT 69
 #define P_LEVEL 3
 #define P_NOTES 4
 #define P_ENC0 5                                            /* select algorithm k1..k4 */
@@ -51,6 +53,7 @@
 #define P_HOLD0 26
 #define P_KEY0 40
 #define P_CLOCK 67
+#define P_LATENCY 68
 #define MAXP 4096
 
 static char *uris[128];
@@ -326,7 +329,7 @@ static double pct(const fm1burst_t *b, double q) { return pcth(b->hist, b->n, q)
 static const char *core;
 static snap_t s0;
 static long p0, late0;
-static int ms0, und0;
+static int ms0, und0, lowlate0;
 static void phase_begin(void)
 {
     fm1burst_t b;
@@ -339,6 +342,7 @@ static void phase_begin(void)
     p0 = periods_run;
     ms0 = fpdbg(1);
     und0 = fpdbg(2);
+    lowlate0 = fpdbg(6);
 }
 static void phase_end(const char *name)
 {
@@ -357,7 +361,7 @@ static void phase_end(const char *name)
            "max_frame_part=%.3f max_idle_part=%.3f max_publish=%.3f "
            "max_debt=%.3f behind_run=%u over_run=%u wake_late_max=%.3f open_ms=%.1f boots=%u "
            "ar_target=%u min_fill=%u min_fill_ms=%.2f min_fill_primed=%u min_fill_primed_ms=%.2f drawdown=%u drawdown_ms=%.2f "
-           "underruns=%u underruns_primed=%u fp_underruns=%d late_periods=%ld late_max=%.3f rms=%.4f peak=%.3f %s\n",
+           "underruns=%u underruns_primed=%u fp_underruns=%d late_periods=%ld late_max=%.3f low_late=%d owner=%d rms=%.4f peak=%.3f %s\n",
            core, name, secs, fpdbg(1) - ms0, (unsigned long long)b.n, (unsigned long long)b.n_frame,
            pct(&b, 0.5), pct(&b, 0.99), pct(&b, 0.999), b.max_us / 1000.0, b.max_cpu_us / 1000.0, b.max_ms, b.max_frame,
            b.max_part_us[0] / 1000.0, b.max_part_us[1] / 1000.0, b.max_part_us[2] / 1000.0, b.max_part_us[3] / 1000.0,
@@ -375,7 +379,7 @@ static void phase_end(const char *name)
            b.max_debt_us / 1000.0, b.max_behind, b.max_over, b.max_wake_late_us / 1000.0, b.open_us / 1000.0, b.boots,
            b.ar_target, mf, mf / 44.1, mfp, mfp / 44.1, b.ar_target > mfp ? b.ar_target - mfp : 0,
            b.ar_target > mfp ? (b.ar_target - mfp) / 44.1 : 0.0,
-           b.underruns, b.underruns_primed, fpdbg(2) - und0, late_periods - late0, late_max_us / 1000.0,
+           b.underruns, b.underruns_primed, fpdbg(2) - und0, late_periods - late0, late_max_us / 1000.0, fpdbg(6) - lowlate0, fpdbg(7),
            nsamp ? sqrt(sumsq / (double)nsamp) : 0, peak, ld);
     fflush(stdout);
 }
@@ -505,7 +509,7 @@ int main(int argc, char **argv)
 {
     const char *so, *phases = "boot,idle,notes,preset,knobs,seq";
     double secs = 60.0, boot_s = 10.0;
-    int fifo = 83, i, opt;
+    int fifo = 83, i, opt, low = 0;
     void *dl;
     LV2_Descriptor *(*get)(uint32_t);
     static LV2_URID_Map map = {0, map_cb};
@@ -513,7 +517,7 @@ int main(int argc, char **argv)
     const LV2_Feature *feats[] = {&fmap, 0};
     char bundle[600], *slash, phase[32];
     const char *p;
-    while ((opt = getopt(argc, argv, "p:r:t:b:f:P:")) != -1) {
+    while ((opt = getopt(argc, argv, "p:r:t:b:f:P:L")) != -1) {
         switch (opt) {
         case 'p': period_n = (uint32_t)atoi(optarg); break;
         case 'r': rate = atof(optarg); break;
@@ -521,6 +525,7 @@ int main(int argc, char **argv)
         case 'b': boot_s = atof(optarg); break;
         case 'f': fifo = atoi(optarg); break;
         case 'P': phases = optarg; break;
+        case 'L': low = 1; break;
         default: return 2;
         }
     }
@@ -576,6 +581,7 @@ int main(int argc, char **argv)
         ctl[P_ENC0 + i] = 64.0f;
     ctl[P_PRESETS] = 64.0f;
     ctl[P_CLOCK] = 1.0f;                                    /* Transport, the default */
+    ctl[P_LATENCY] = low ? 1.0f : 0.0f;
     d->connect_port(h, 0, &seq);
     d->connect_port(h, 1, L);
     d->connect_port(h, 2, R);
