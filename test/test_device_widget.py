@@ -273,8 +273,8 @@ def test_params_pages_from_the_groups(felucca):
     w = rt.w
     assert any(n.kind == "button" and n.props.get("label") == "PARAMS" for n in rt.nodes)
     tabs = [t for t, _ in w.pages()]
-    assert tabs[:3] == ["PART", "SENDS", "ENV"] or tabs[:3] == ["PART", "ENV", "ENGINE"]
-    assert "ENGINE" in tabs and all(len(t) <= 7 for t in tabs)
+    assert tabs[:3] == ["PART", "ENV", "ENG"]
+    assert "ENG" in tabs and all(len(t) <= 5 for t in tabs)
     for _, groups in w.pages():             # at most eight controls a page, every p_ input on one
         assert sum(len(s) for _, s in groups) <= w.PAGE_MAX
     shown = [s for _, groups in w.pages() for _, syms in groups for s in syms]
@@ -296,7 +296,7 @@ def test_engine_slots_named_by_the_firmware(felucca):
     rt, host, p, shm = felucca
     w = rt.w
     w.to_params()
-    w.page = [t for t, _ in w.pages()].index("ENGINE")
+    w.page = [t for t, _ in w.pages()].index("ENG")
     settle(rt, host)
     e1 = node(rt, "p_e1")
     assert e1.props["label"] == "E1 WAVE"
@@ -333,4 +333,4 @@ def test_zynthians_page_pick_shows_its_params_page(felucca):
     assert set(z.symbol for z in p.get_ctrl_screen(ctl.titles[i])) & set(rt.groups[rt.group])
     # the tabs: DEVICE, SCREEN, then the pages, bound to the view
     tb = next(n for n in rt.nodes if n.kind == "tabbar")
-    assert tb.props["tabs"][:3] == ["DEVICE", "SCREEN", "PART"] and rt.states[tb.id]["cur"] == w.view
+    assert tb.props["tabs"][:3] == ["DEV", "SCRN", "PART"] and rt.states[tb.id]["cur"] == w.view

@@ -340,10 +340,9 @@ if _ok:
             items = [zw.Label(self.fw_name(), role="text", size=0.45, align="center"), zw.NativeButton("Z"), zw.Toggle("notes", label="MIDI KEYS"),
                      zw.Button("HOLD", on=lambda: self.latch_armed or bool(self.latched()), accent="warning",
                                on_tap=self.hold), zw.Button(mode_label, on_tap=self.toggle_mode)]
-            if self.pages():                # a firmware's URI: its parameter pages
-                ws = [0.3, 0.1, 0.16, 0.14, 0.15, 0.15]
-                items[0] = zw.Label(self.fw_name(), role="text", size=0.4, align="center")
-                items.append(zw.Button("PARAMS", on_tap=self.to_params))
+            if self.pages():                # a firmware's URI (its name is the plugin's): its parameter pages
+                items[0] = zw.Button("PARAMS", on_tap=self.to_params)
+                ws = [0.21, 0.1, 0.25, 0.2, 0.24]
             for it, f in zip(items, ws):
                 cw = (w - gap * (len(ws) - 1)) * f
                 out.append(zw.Place(it, cx, y, cw, h))
@@ -362,7 +361,9 @@ if _ok:
         # PARAMS: the firmware's parameter ports (p_*), a section per port group, pages of at most PAGE_MAX
 
         PAGE_MAX = 8
-        SHORT = {"Envelope": "ENV", "Arpeggiator": "ARP", "Modulation": "MOD", "Engine": "ENGINE"}
+        # tab labels: five characters at most (13 tabs share 800 px), short names for the long ones
+        SHORT = {"Envelope": "ENV", "Arpeggiator": "ARP", "Modulation": "MOD", "Engine": "ENG", "Global": "SONG",
+                 "Reverb": "REV", "Pattern": "PATT", "Sends": "SENDS", "Device": "DEV", "Screen": "SCRN"}
 
         def _group(self, z):
             g = getattr(z, "group_name", None) or getattr(z, "group_symbol", None) or "Parameters"
@@ -387,7 +388,7 @@ if _ok:
                 n += len(syms)
             if cur:
                 pages.append(cur)
-            return [(self.SHORT.get(p[0][0], p[0][0]).upper()[:7], p) for p in pages]
+            return [(self.SHORT.get(p[0][0], p[0][0]).upper()[:5], p) for p in pages]
 
         def p_label(self, sym):
             m = self.shm.params.meta.get(sym)
@@ -415,7 +416,7 @@ if _ok:
             p = min(self.page, len(pages) - 1)
             _, groups = pages[p]
             # (the tabs are the views: DEVICE, SCREEN, then the pages; the poll rides on Z's lit state)
-            head = zw.Row(zw.TabBar(["DEVICE", "SCREEN"] + [t for t, _ in pages], bind="view", weight=14),
+            head = zw.Row(zw.TabBar(["DEV", "SCRN"] + [t for t, _ in pages], bind="view", weight=14),
                           zw.Button("Z", on=self.poll, on_tap=self.collapse, accent="host", weight=1), weight=1)
             body = zw.Row(*(zw.Section(g.upper(), *(self.p_control(s) for s in syms), weight=max(1, len(syms)))
                             for g, syms in groups), weight=7)
