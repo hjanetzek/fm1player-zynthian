@@ -35,9 +35,18 @@ sel=$(awk -v built=" $built" '
 if [ -n "$tarball" ]; then
     trees=$(awk -v sel=" $sel" '/^#/ || NF < 4 { next } index(sel, " " $1 " ") { print $2 }' firmware-sources.txt)
     for t in $trees; do [ -n "$(ls -A "$t" 2>/dev/null)" ] || { echo "$t is missing: run build.sh first" >&2; exit 1; }; done
+    # only the built ones' trees: a top folder's other trees inside it (the pin lines of cores not built, e.g. the gated
+    # ones under FM1_GATED=0, and FM1VST's other submodules in fm1vst-src/cores/, which a dev checkout may hold) stay out
+    excl=$(awk -v sel=" $sel" '/^#/ || NF < 4 { next } !index(sel, " " $1 " ") { print $2 }' firmware-sources.txt)
+    for d in fm1vst-src/cores/*/; do
+        d=${d%/}; [ -d "$d" ] || continue
+        echo "$trees" | grep -qxF "$d" || excl="$excl $d"
+    done
+    set --
+    for d in $excl; do set -- "$@" --exclude="$d"; done
     cp "$out" SOURCES.txt.tmp
     # (the trees: their top folders, which hold the submodules)
-    tar --exclude=.git --transform 's,^SOURCES.txt.tmp$,SOURCES.txt,' -cJf "$tarball" SOURCES.txt.tmp \
+    tar --exclude=.git --anchored "$@" --transform 's,^SOURCES.txt.tmp$,SOURCES.txt,' -cJf "$tarball" SOURCES.txt.tmp \
         $(echo "$trees" | awk '{ for (i in t) if (index($0, i "/") == 1) next; t[$0]; print }')
     rm -f SOURCES.txt.tmp
 fi
