@@ -26,6 +26,9 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <sched.h>
 #include <stddef.h>
 #include <lv2/core/lv2.h>
 #include <lv2/atom/atom.h>
@@ -1127,13 +1130,99 @@ static void fp_sleep_ms(void)
 #endif
 }
 
+/* ---------------------------------------------------- the worker's CPU --- */
+/* The worker is created by activate() on the host's thread (jalv: its main thread, SCHED_OTHER nice 0). Unaided, the
+ * scheduler puts it on whatever CPU is free: on big.LITTLE boards (the Duet's MT8183) often a little core, at a low
+ * clock, preempted by the UI; its 1 ms sleeps woke up to 5.5 ms late. That, more than the firmwares' own work, set how
+ * far the ring was drawn down. What it gets (FM1_WORKER_SCHED, else the default below), each step degrading to the
+ * next when the system refuses it:
+ *   fifo    SCHED_FIFO below the host's audio thread (run()'s policy is read at its first call; at most FP_WORKER_FIFO,
+ *           audio priority - 1), so it never delays the audio but runs before every ordinary thread; RT tasks also
+ *           get the big cores and the top clock (uclamp min 1024 for RT by default). Not when run() isn't RT.
+ *   uclamp  SCHED_OTHER with sched_setattr's util_min = 1024: the scheduler places it on a big core at a high clock
+ *   nice    SCHED_OTHER at nice -10 (needs RLIMIT_NICE; jalv in zynthian: 39 allowed)
+ *   other   as created */
+#define FP_WORKER_FIFO 10
+enum { WS_OTHER, WS_NICE, WS_UCLAMP, WS_FIFO };
+static const char *const fp_ws_name[] = {"other", "nice", "uclamp", "fifo"};
+static volatile int fp_run_policy = -1, fp_run_prio;      /* run()'s thread, read at its first call */
+static volatile int fp_ws_got = -1;                       /* what the worker has (WS_*, the debug hook), -1 not yet */
+#ifndef SCHED_FLAG_UTIL_CLAMP_MIN
+#define SCHED_FLAG_UTIL_CLAMP_MIN 0x20
+#endif
+struct fp_sched_attr {                                   /* (struct sched_attr, linux/sched/types.h; musl has no wrapper) */
+    uint32_t size, sched_policy;
+    uint64_t sched_flags;
+    int32_t sched_nice;
+    uint32_t sched_priority;
+    uint64_t sched_runtime, sched_deadline, sched_period;
+    uint32_t sched_util_min, sched_util_max;
+};
+static int fp_ws_want(void)
+{
+    const char *e = getenv("FM1_WORKER_SCHED");
+    int i;
+    for (i = 0; e && i < 4; i++)
+        if (!strcmp(e, fp_ws_name[i]))
+            return i;
+    return WS_FIFO;
+}
+/* once run() was called (the audio's policy known; or 2 s after the worker's start: a host that doesn't run us yet);
+ * returns 1 when done */
+static int fp_worker_sched(const struct timespec *t0)
+{
+    int want = fp_ws_want(), pol = fp_run_policy;
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    if (pol < 0 && t.tv_sec - t0->tv_sec < 2 && want == WS_FIFO)
+        return 0;
+    if (want == WS_FIFO) {
+        if (pol == SCHED_FIFO || pol == SCHED_RR) {
+            struct sched_param sp;
+            int p = fp_run_prio - 1 < FP_WORKER_FIFO ? fp_run_prio - 1 : FP_WORKER_FIFO;
+            sp.sched_priority = p;
+            if (p >= 1 && pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) == 0) {
+                fp_ws_got = WS_FIFO;
+                return 1;
+            }
+        }
+        want = WS_UCLAMP;
+    }
+    if (want == WS_UCLAMP) {
+        struct fp_sched_attr a;
+        memset(&a, 0, sizeof a);
+        a.size = sizeof a;
+        a.sched_policy = SCHED_OTHER;
+        a.sched_flags = SCHED_FLAG_UTIL_CLAMP_MIN;
+        a.sched_util_min = 1024;
+#ifdef SYS_sched_setattr
+        if (syscall(SYS_sched_setattr, 0, &a, 0) == 0) {
+            fp_ws_got = WS_UCLAMP;
+            return 1;
+        }
+#endif
+        want = WS_NICE;
+    }
+    if (want == WS_NICE && setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), -10) == 0) {
+        fp_ws_got = WS_NICE;
+        return 1;
+    }
+    fp_ws_got = WS_OTHER;
+    return 1;
+}
+
 static void *fp_worker(void *arg)
 {
     fp_dev_t *d = &fp_d;
+    int sched_done = 0;
+    struct timespec t0;
     (void)arg;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
     while (!fp_stop) {
         uint32_t fill;
         int want;
+        if (!sched_done)
+            sched_done = fp_worker_sched(&t0);
 #ifdef FM1_BURST_STATS
         if (fp_bs_reset) {
             fp_bs_worker_reset();
@@ -1699,6 +1788,16 @@ static void fp_run_cb(LV2_Handle h, uint32_t n)
 {
     fp_t *z = (fp_t *)h;
     uint32_t o;
+    if (fp_run_policy < 0) {                             /* (once: the audio's policy, for the worker's) */
+        struct sched_param sp;
+        int pol;
+        if (pthread_getschedparam(pthread_self(), &pol, &sp) == 0) {
+            fp_run_prio = sp.sched_priority;
+            fp_run_policy = pol;
+        } else {
+            fp_run_policy = SCHED_OTHER;
+        }
+    }
     fp_low_mode(z);
     z->rd = __atomic_load_n(&fp_ar, __ATOMIC_ACQUIRE);
     z->tr.frame = 0;
@@ -1855,6 +1954,8 @@ LV2_SYMBOL_EXPORT int fm1player_debug(int what)
     if (what == 5) return (int)fp_late;
     if (what == 6) return (int)fp_low_late;
     if (what == 7) return __atomic_load_n(&fp_owner, __ATOMIC_ACQUIRE);
+    if (what == 8) return fp_ws_got;
+    if (what == 9) return (int)AR_TARGET;
     return -999;
 }
 #ifdef FM1_BURST_STATS
