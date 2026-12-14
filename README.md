@@ -172,6 +172,26 @@ The gated firmwares (see "Gated firmwares") are built unless `FM1_GATED=0` is se
 line's tree should skip the lines of the cores `sh build.sh --gated` names. Besides the tools above, the build needs
 `patch` (for `patches/`) and `numpy` for Python (SLOOP's generator, only with the gated firmwares).
 
+## Build your own package
+
+For a personal build on your own machine, one script builds a package from this checkout (uncommitted changes
+included) and can install it:
+
+- **Arch Linux** (makepkg): `sh package/build-arch.sh`. It installs the build tools it needs with `sudo pacman`
+  (git, cmake, patch, python-pillow, python-fonttools, python-numpy, lv2; `--nodeps` uses what is on PATH). The
+  package is written to `build/pkg-arch/`; `--install` installs it with `sudo pacman -U`. zynthian-jalv and
+  uniwidgets are optional dependencies: the plugin runs in any LV2 host, and the widget needs them.
+- **Nura / postmarketOS** (abuild, on the device itself): `sh package/build-apk.sh`. It installs abuild and git with
+  `doas` / `sudo apk` if needed, adds you to the `abuild` group (log in again after that), makes a signing key once
+  (`abuild-keygen`), and lets `abuild -r` install the build tools. The package goes to `~/packages/apk/<arch>/`;
+  `--install` installs it. It needs Nura's py3-pillow (with raqm) from the Nura repository.
+
+Both build all the firmwares, **including the gated ones** (see "Gated firmwares"). `--no-gated` leaves those out.
+`--check` also runs the tests (some minutes more). The firmwares are downloaded at their pinned commits, a few
+hundred MB. If this checkout's `fm1vst-src/` already holds FM1VST at its pin (after a `sh build.sh`), it is copied
+instead. The distribution recipes (arch-builds, nura-builds) build from the pinned source archives instead, without
+network access.
+
 ## Playing it
 
 The firmware and its patch are a **bank** and a **preset** (one bank per firmware; LV2 state, so snapshots keep them).
@@ -332,5 +352,6 @@ Melodee, SLOOP, X0X and LOOM-8 run the unit's second CPU core on the same thread
   (ZEN-1 42.6 ms; Low: 7.8 ms, see Latency). Not reported as plugin latency.
 - The firmware's MIDI output (what the unit sends to a computer) is not forwarded.
 - Every core is built from FM1VST's recipes and glue, as FM1VST's own plugin runs them (Vector37's author calls its FM-1
-  mode experimental). Mutable Dreams' Bluetooth is not available, nor are its extra output channels (one stereo pair).
+  mode experimental). Mutable Dreams' Bluetooth is not available, nor are its or LOOM-8's extra output channels
+  (one stereo pair: the master).
 - OberVave and GR!MM 3.0 follow MIDI clock on the unit but not here: FM1VST's native glue does not pass them the pulses.
