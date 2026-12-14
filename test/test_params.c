@@ -226,6 +226,21 @@ int main(int argc, char **argv)
         }
     }
     CHECK(!bad, "every slot's value written through its port is the firmware's (%d slots, %d wrong)", ns - 2, bad);
+    {   /* the value texts (Low: made by the worker): every slot has one, and it follows a written value */
+        int empty = 0, lv = val(level), nv = lv != 50 ? 50 : 51;
+        char was[32];
+        run(40);
+        shm_read();
+        for (s = 0; s < ns; s++)
+            empty += !slot_text(s)[0] && !sl[s].meta;
+        snprintf(was, sizeof was, "%s", slot_text(level));
+        port[sl[level].port] = (float)nv;
+        settle(level, nv, 0.6);
+        run(40);
+        shm_read();
+        CHECK(!empty && strcmp(was, slot_text(level)), "every slot has a value text (%d empty); p_level's follows: '%s' -> '%s'",
+              empty, was, slot_text(level));
+    }
     port[find("p_tempo")] = 0;                           /* (untouched) */
 
     /* ---- the Part selector */

@@ -201,6 +201,40 @@ static void fpp_cmd(fp_dev_t *d, int s, int32_t v)
     else
         fpp_pend(s, v);                                  /* (behind what already waits: in order) */
 }
+/* Low, on the worker: the ordinary slots' texts into the params block it is about to publish (fm1core.h: text() only
+ * formats its argument and may be called from any thread); remade when the value moved, the label epoch or the
+ * power-on did */
+static void fpp_texts(const fm1core_t *c, uint8_t *pp)
+{
+    static int32_t done_v[FPP_MAX];
+    static uint8_t done[FPP_MAX];
+    static char text[FPP_MAX][28];
+    static uint32_t epoch, boots;
+    const uint32_t *h = (const uint32_t *)pp;
+    if (!fpp_n || !c || !c->params || h[0] != SHM_PP_MAGIC)
+        return;
+    if (h[3] != epoch || h[6] != boots) {
+        epoch = h[3];
+        boots = h[6];
+        memset(done, 0, sizeof done);
+    }
+    for (int s = 0; s < fpp_n; s++) {
+        fpp_shm_slot_t *o = (fpp_shm_slot_t *)(pp + SHM_PP_SLOT0 + (uint32_t)s * SHM_PP_SLOTSZ);
+        const fm1param_t *p = &c->params[fpp_slot[s].entry];
+        if (fpp_slot[s].meta)
+            continue;
+        if (!done[s] || done_v[s] != o->value) {
+            text[s][0] = 0;
+            if (p->text)
+                p->text(o->value, text[s], sizeof text[s]);
+            else
+                snprintf(text[s], sizeof text[s], "%d", (int)o->value);
+            done[s] = 1;
+            done_v[s] = o->value;
+        }
+        memcpy(o->text, text[s], sizeof o->text);        /* (the block may be a fresh copy of run()'s) */
+    }
+}
 static void fpp_reset(void)                              /* a power-on: nothing read yet */
 {
     fpp_ready = 0;
@@ -235,8 +269,11 @@ static void fpp_meta_fill(const fm1core_t *c)
     }
     fpp_gen++;
 }
-/* after each device ms (fp_worker); frame: a device frame was run */
-static void fpp_tick(fp_dev_t *d, int frame)
+/* after each device ms; frame: a device frame was run; low: on run()'s thread (Latency Low): the value texts of the
+ * ordinary slots are left to the worker (fpp_texts), only the META slots' (whose entry depends on the firmware's state)
+ * are made here */
+static int fpp_last_low = -1;
+static void fpp_tick(fp_dev_t *d, int frame, int low)
 {
     const fm1core_t *c = d->c;
     uint32_t g, relabel;
@@ -272,6 +309,10 @@ static void fpp_tick(fp_dev_t *d, int frame)
     if (!frame)
         return;
     relabel = fpp_label_epoch;
+    if (low != fpp_last_low) {                           /* (who makes the texts changed: all of them again) */
+        fpp_last_low = low;
+        fpp_label_epoch++;
+    }
     if (c->param_epoch) {
         uint32_t ep = c->param_epoch();
         if (!fpp_have_epoch || ep != fpp_epoch_seen) {
@@ -295,13 +336,16 @@ static void fpp_tick(fp_dev_t *d, int frame)
             o->value = v;
             if (!o->sym[0])
                 memcpy(o->sym, fpp_slot[s].sym, sizeof o->sym);
+            fpp_gen++;
+            if (low && !fpp_slot[s].meta)
+                goto next;                               /* (the worker's: fpp_texts) */
             o->text[0] = 0;
             if (t->text)
                 t->text(v, o->text, sizeof o->text);
             else
                 snprintf(o->text, sizeof o->text, "%d", (int)v);
-            fpp_gen++;
         }
+    next:
         __atomic_store_n(&fpp_val[s], v, __ATOMIC_RELAXED);
     }
     if (d->ms >= d->boot_ms)

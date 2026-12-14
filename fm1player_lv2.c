@@ -967,7 +967,7 @@ static void fp_dev_step(fp_dev_t *d, int low)
     {
         const double pt = BS_NOW();
 #endif
-    fpp_tick(d, d->last_frame == d->ms - 1u);           /* the firmware parameters (fm1params.h): read back, waiting writes */
+    fpp_tick(d, d->last_frame == d->ms - 1u, low);      /* the firmware parameters (fm1params.h): read back, waiting writes */
 #ifdef FM1_BURST_STATS
         const double pd = BS_NOW() - pt;
         fp_bs.params_sum_us += pd;
@@ -1078,6 +1078,8 @@ static void fp_helper(void)
             pp_gen = g;
             boots = b;
             have = 1;
+            if (fpp_n)
+                fpp_texts(fp_d.c, pp);                   /* (the value texts run() left to us) */
             fp_publish(lcd, writes, &pb, pp, pp_gen, ms, 0);
         } else {
             have = 0;                                    /* (torn: copy both again) */
