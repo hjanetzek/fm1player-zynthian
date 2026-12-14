@@ -5,6 +5,8 @@
 # our fork's fm1player branch, upstream main (4370519) and our glue fixes, each meant for upstream.
 # path: where build_cores.sh expects the tree (relative to this repository).
 # Read by tools/fetch_sources.sh (the build scripts' downloads) and tools/firmware_sources.sh (SOURCES.txt).
+# Gated firmwares: a line "#gated <core> <what is unclear>" marks a core whose licence is not settled (build.sh builds
+# it unless FM1_GATED=0 or --no-gated; the README's "Gated firmwares" says why). Its pin lines stay ordinary lines.
 # Packagers: put each tree (e.g. an archive of the repository at the commit) at its path, then FM1_NO_FETCH=1 sh build.sh
 fm1vst        fm1vst-src                                 https://github.com/hjanetzek/FM1VST              fbea202ab2d3e42922e34301e90043ee0aaee13f
 choralroot    fm1vst-src/cores/ChoralRootFM1             https://github.com/Quixotic7/ChoralRootFM1.git   47a2d8048fb43b35a667135836bce46da7310ad9
@@ -30,3 +32,17 @@ mightyarp     fm1vst-src/cores/FM1-Mighty-Arp/base/bsp   https://github.com/huge
 mutabledreams fm1vst-src/cores/mutable-dreams            https://github.com/kidbee85-beep/mutable-dreams  ad083fd5ea5907646b953834255b4c72c27fee3e
 vector37      fm1vst-src/cores/Vector37                  https://github.com/genkigenki/Vector37           08742a4198f99e2db2846b00b70ed6808239c447
 zen1          fm1vst-src/cores/zen-1                     https://github.com/aceyprime/zen-1               ec9295233ea64ddac224b58b4d07216706c1b8ee
+dub           fm1vst-src/cores/fm1-dub                   https://github.com/sbegueria/fm1-dub             97c320e7c91005d4881f0f76b92bdf722c47228f
+fomni         fm1vst-src/cores/fm1-fomni                 https://github.com/charlesvestal/fm1-fomni       ba4797684aa09496f8a8b533396468221559ef1f
+amb           fm1vst-src/cores/fm1-amb                   https://github.com/charlesvestal/fm1-amb         b552bd0b62843894b737e43c90c63b323fb409ca
+amb           fm1vst-src/cores/fm1-amb/base              https://github.com/charlesvestal/fm1-base        97bb325e54d1f5a2187228956a350a2416f1c9f7
+amb           fm1vst-src/cores/fm1-amb/base/bsp          https://github.com/hugelton/felucca-bsp          7a9d4da25e966b7635b6282f6da87025a4568e7e
+melodee       fm1vst-src/cores/melodee                   https://github.com/keremimo/melodee.git          165d177a425944f3d30b0b669255a6ed0050c3a5
+#gated sloop  the Hügelton icon atlas (assets/icons.png) is all rights reserved; the GPL section 7 permission asks for asset terms not yet published
+sloop         fm1vst-src/cores/sloop-fm1                 https://github.com/isod89/sloop-fm1.git          bac9c05ea7627449405aa10e48da21d75b6c8c56
+#gated x0x    the 909 hi-hat, ride and crash samples (assets/909, "ER-99 via 9W9") are of unverified origin: maybe TR-909 ROM recordings
+x0x           fm1vst-src/cores/fm1-x0x                   https://github.com/charlesvestal/fm1-x0x         37dbb026c7445a04f01b1c77e23fbdf8d362450e
+#gated loom   since 0.14 it builds in the 909 cymbals, the same open question as X0X's
+loom          fm1vst-src/cores/fm1-loom                  https://github.com/charlesvestal/fm1-loom        fa088b912835154ae7b7b60fad096f505733a50b
+loom          fm1vst-src/cores/fm1-loom/base             https://github.com/charlesvestal/fm1-base        0a31f39f6cf4d263e34debda6ebf03375c799ffb
+loom          fm1vst-src/cores/fm1-loom/base/bsp         https://github.com/hugelton/felucca-bsp          7a9d4da25e966b7635b6282f6da87025a4568e7e

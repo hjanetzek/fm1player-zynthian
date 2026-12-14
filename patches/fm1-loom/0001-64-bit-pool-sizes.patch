@@ -1,0 +1,42 @@
+--- a/app/dsp/drumline.h
++++ b/app/dsp/drumline.h
+@@ -73,7 +73,7 @@
+ extern const uint8_t DL_DEFAULT_KIT[DL_NSOUND][DP_N];  /* DP_* of each key of a new drum track */
+ 
+ typedef struct drumline drumline_t;
+-#ifdef PLAT_HOST
++#if defined(PLAT_HOST) || UINTPTR_MAX > 0xFFFFFFFFu   /* (any 64-bit build: a native plugin's too) */
+ #define DRUMLINE_BYTES 2520                            /* (the host's pointers are wider) */
+ #else
+ #define DRUMLINE_BYTES 2484                            /* 8 voices (each with its key's envelope and filter state),
+--- a/app/dsp/fx.h
++++ b/app/dsp/fx.h
+@@ -23,7 +23,7 @@
+  * mode's its reflections' low-pass (vIIR) closing; an SPU mode's size its delays x1 .. x4 of the registers, its decay
+  * the wall's feedback (0.5x .. x1 at 64 .. as far as it stays stable). */
+ typedef struct fxslot fxslot_t;
+-#ifdef PLAT_HOST
++#if defined(PLAT_HOST) || UINTPTR_MAX > 0xFFFFFFFFu   /* (any 64-bit build: a native plugin's too) */
+ #define FXSLOT_BYTES 1832             /* (the host's pointers are wider) */
+ #else
+ #define FXSLOT_BYTES 1808             /* (fx.c checks it: 1,808 B, 2026-11-25) */
+@@ -116,7 +116,7 @@
+ enum { PB_KICK, PB_T1, PB_METRO = PB_T1 + 8, NPB };
+ #define MS_PUMP_REL_DEF 60
+ extern const char *const MS_NAME[NMS];
+-#ifdef PLAT_HOST
++#if defined(PLAT_HOST) || UINTPTR_MAX > 0xFFFFFFFFu   /* (any 64-bit build: a native plugin's too) */
+ #define MASTER_BYTES 1280             /* (the host's pointers are wider) */
+ #else
+ #define MASTER_BYTES 1264             /* (fx.c checks it: 1,264 B, 2026-11-27, CLIP's meter: 1,256 B, 2026-11-26 (976 before the master filter, 1,036 with
+--- a/app/dsp/synth.h
++++ b/app/dsp/synth.h
+@@ -395,7 +395,7 @@
+ typedef struct synth synth_t;         /* opaque: dsp/synth.c */
+ void synth_glfo_restart(synth_t *s);              /* the shared LFO from its start (the transport started) */
+ float synth_glfo_now(const synth_t *s);            /* its value now, -1..1 (the page's picture) */
+-#ifdef PLAT_HOST
++#if defined(PLAT_HOST) || UINTPTR_MAX > 0xFFFFFFFFu   /* (any 64-bit build: a native plugin's too) */
+ #define SYNTH_BYTES 16752             /* (the host's pointers are wider) */
+ #else
+ #define SYNTH_BYTES 16712             /* room for the struct (checked in synth.c: 2026-11-28, the mod envelopes) */
