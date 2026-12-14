@@ -8,15 +8,15 @@ by touch. Pick the firmware with the banks (one per firmware) and the patch with
 Twenty-three firmwares are supported (the table below; FM1VST has recipes for many more). The first nine have been tested
 on a Zynthian (at their versions before the FM1VST update of 2026-12-13); the others (Frodhes, GHOULBOX, JIANT FM,
 Mini-Tone, OberVave, Skiff, Mighty Arp; DUB-1, FoMni-1, AMB-1, Melodee, SLOOP, X0X, LOOM-8) so far only with the host
-tests. Three of them are **gated**: their licence is not settled (see "Gated firmwares"), and a build can leave them
-out.
+tests. Five of them are **gated** (ChoralRoot, Melodee, SLOOP, X0X, LOOM-8): their licence is not settled (see
+"Gated firmwares"); they are left out of the public builds and packages, and built in personal builds.
 Licence: GPL-3.0-only (`fm1core.h` is FM1VST's, GPL-3.0-only). See LICENSE and NOTICE.
 For the Zynthian developers: ZYNTHIAN-DEVELOPERS.md.
 
 The source contains no firmware: the build scripts download each firmware from its author's own repository at a pinned
 commit and build it. The GitHub releases (and the zynthian package, which installs them) are built that way by the CI
-workflow, with all the cores: each release carries the cores' corresponding source (`fm1player-firmware-sources.tar.xz`,
-listed with their commits in `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
+workflow, with all the cores but the gated ones: each release carries the cores' corresponding source
+(`fm1player-firmware-sources.tar.xz`, listed with their commits in `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
 
 FM1VST itself is a macOS plugin (JUCE). Its firmware cores are plain C behind a small C ABI, so this plugin loads
 them directly and drives the device clock the way FM1VST's engine does (`engine/device.cpp`), with no JUCE.
@@ -35,7 +35,7 @@ them directly and drives the device clock the way FM1VST's engine does (`engine/
 | `widget/zynthian_widget_fm1player_tk.py` | the screen-only Tk widget, used where uniwidgets 0.2.0 (API 0.6) isn't installed |
 | `VERSION` | the plugin version (X.Y.Z; `lv2:minorVersion` / `lv2:microVersion` in the .ttl; release tags are `vX.Y.Z`) |
 | `test/harness.c`, `test/test_cores.c`, `test/test_panel.c`, `test/test_knobs.c`, `test/test_widget.py`, `test/test_device_widget.py` | host tests (`make test`; `make test-widget` for the device panel widget, with uniwidgets) |
-| `.github/workflows/build.yml` | CI: builds the bundle with all the cores for x86_64 and arm64 (Debian trixie) and runs the host test on every push; publishes the `latest` prerelease (default branch) and `vX.Y.Z` releases |
+| `.github/workflows/build.yml` | CI: builds the bundle with all the cores but the gated ones (`FM1_GATED=0`) for x86_64 and arm64 (Debian trixie) and runs the host test on every push; publishes the `latest` prerelease (default branch) and `vX.Y.Z` releases |
 | `firmware-sources.txt` | the pins: every firmware source tree (and its submodules) with its path, repository and commit |
 | `tools/fetch_sources.sh`, `tools/firmware_sources.sh` | download the pinned trees (the build scripts run it); `SOURCES.txt` (from the pins, `make bundle` writes it) and the firmware source tarball of a release |
 | `package/build-arch.sh`, `package/build-apk.sh` | build an Arch package (makepkg) or a Nura / postmarketOS package (abuild, on the device) yourself: see "Build your own package" |
@@ -47,7 +47,6 @@ Each keeps its own licence (NOTICE has the details and the third-party parts); a
 
 | bank (id) | by | source | licence |
 |---|---|---|---|
-| ChoralRoot (`choralroot`) | Quixotic7 | Quixotic7/ChoralRootFM1 (FM1VST recipe) | GPL-3.0-only |
 | CoralFlower (`coralflower`) | FicusFicusov | FicusFicusov/CoralFlower (FM1VST recipe) | GPL-3.0-only |
 | Felucca (`felucca`) | Leo Kuroshita, Hügelton Instruments | hugelton/Felucca (FM1VST recipe) | GPL-3.0-only |
 | FMini (`fmini`) | ruppert | ruppert/fmini-1 (FM1VST recipe) | GPL-3.0-only |
@@ -66,7 +65,8 @@ Each keeps its own licence (NOTICE has the details and the third-party parts); a
 | DUB-1 (`dub`) | Santiago Beguería | sbegueria/fm1-dub 1.6.0 (FM1VST recipe) | GPL-3.0-only |
 | FoMni-1 (`fomni`) | Charles Vestal | charlesvestal/fm1-fomni 0.5.1 (FM1VST recipe) | GPL-3.0-only |
 | AMB-1 (`amb`) | Charles Vestal | charlesvestal/fm1-amb 1.3.3 (FM1VST recipe, fm1-base app) | MPL-2.0; fm1-base MPL-2.0 |
-| Melodee (`melodee`) | keremimo | keremimo/melodee 1.6.1 (FM1VST recipe) | GPL-3.0-only; Casio CZ-1 tones and Prophet-5 programs as sound data (NOTICE) |
+| ChoralRoot (`choralroot`), **gated** | Quixotic7 | Quixotic7/ChoralRootFM1 (FM1VST recipe) | GPL-3.0-only; Casio CZ-1 tones and Prophet-5 programs as sound data |
+| Melodee (`melodee`), **gated** | keremimo | keremimo/melodee 1.6.1 (FM1VST recipe) | GPL-3.0-only; Casio CZ-1 tones and Prophet-5 programs as sound data |
 | SLOOP (`sloop`), **gated** | isod89 | isod89/sloop-fm1 2.8.5 (FM1VST recipe) | GPL-3.0-only; the Hügelton icon atlas: all rights reserved |
 | X0X (`x0x`), **gated** | Charles Vestal | charlesvestal/fm1-x0x 1.3.1 (FM1VST recipe) | GPL-3.0-only; 909 cymbal samples of unclear origin |
 | LOOM-8 (`loom`), **gated** | Charles Vestal | charlesvestal/fm1-loom 0.22.1 (FM1VST recipe, fm1-base app) | GPL-3.0-only; the same 909 cymbals |
@@ -78,10 +78,17 @@ repositories are on GitHub; the pinned commits are in `firmware-sources.txt`.
 
 ### Gated firmwares
 
-SLOOP, X0X and LOOM-8 are built by default, but their licence is not settled (FM1VST gates them too: it hosts them
-only as the authors ship them, never bundled). They may be removed, or their status may change, before a public
-release:
+ChoralRoot, Melodee, SLOOP, X0X and LOOM-8 compile in third-party content whose licence is not settled. They are left
+out of the public builds: the CI artifacts and releases, the zynthian package and the distribution packages
+(`FM1_GATED=0`). Personal builds (a plain `sh build.sh`, `package/build-arch.sh`, `package/build-apk.sh`) build them.
+FM1VST gates SLOOP, X0X and LOOM-8 too: it hosts them only as the authors ship them, never bundled. They may be
+removed, or their status may change:
 
+- **ChoralRoot** (`choralroot`): the code is GPL-3.0-only, but its CZ-1 and PROPHET engines compile in Casio's CZ-1
+  preset tones and Sequential's Prophet-5 / 10 factory programs as sound data ("for CZ-1 / Prophet-5
+  compatibility"). Its LICENSING.md says the rights stay with Casio and Sequential; no licence from either is stated.
+- **Melodee** (`melodee`): the same: its CZ and PROPHET engines compile in the CZ-1 preset tones and the Prophet-5 / 10
+  factory programs, the rights staying with Casio and Sequential.
 - **SLOOP** (`sloop`): the code is GPL-3.0-only, but the firmware compiles in Hügelton Instruments' icon atlas
   (`assets/icons.png`), all rights reserved. Its LICENSING.md gives a GPL section 7 permission to convey the
   combination under terms for the assets that are not published yet.
@@ -98,7 +105,8 @@ cores that were built.
 ## Install from webconf
 
 Install the **FM1Player** package (Plugins) in webconf -> Software -> Packages: it installs the CI bundle, with the
-firmwares, and enables the plugin. Add "FM1Player" as an instrument in a chain. To build it yourself instead, read on.
+firmwares (not the gated ones), and enables the plugin. Add "FM1Player" as an instrument in a chain. To build it
+yourself instead (all the firmwares), read on.
 
 ## Copy the package to the Zynthian and unpack it
 
@@ -129,7 +137,7 @@ Run these in the SSH session, in `/root/fm1player`.
 
         sh build.sh                       # all of them
         sh build.sh zen1 grimm felucca    # or only the ones you name
-        sh build.sh --no-gated            # all but the gated ones (SLOOP, X0X, LOOM-8; or FM1_GATED=0)
+        sh build.sh --no-gated            # all but the gated ones (as the public builds; or FM1_GATED=0)
         sh build.sh --list                # the names: choralroot coralflower felucca fmini grimm frodhes
                                           #            ghoulbox jiant minitone obervave skiff
                                           #            echofield mightyarp mutabledreams vector37 zen1
@@ -157,7 +165,7 @@ firmware's own tree first, then its submodules; `fm1vst` is FM1VST, the recipes 
 git or network, put each tree the cores you build need at its `path` (e.g. GitHub's archive of `repository` at `commit`,
 unpacked there or symlinked) and set `FM1_NO_FETCH=1`:
 
-    FM1_NO_FETCH=1 FM1_GATED=0 sh build.sh     # without the gated firmwares (SLOOP, X0X, LOOM-8): the
+    FM1_NO_FETCH=1 FM1_GATED=0 sh build.sh     # without the gated firmwares (sh build.sh --gated): the
                                                # trees of their pin lines are then not needed
     FM1_NO_FETCH=1 sh build.sh                 # all of them; or: FM1_NO_FETCH=1 sh build.sh zen1 grimm
     make test                                  # the host harness
@@ -168,9 +176,10 @@ the plugin and the cores (distribution hardening). `make bundle` writes `SOURCES
 pin file) into the bundle; a `SOURCES.txt` in the top folder is copied instead. Without `FM1_NO_FETCH`, the build scripts
 fetch each pinned commit (`tools/fetch_sources.sh`) unless the tree is already at it.
 
-The gated firmwares (see "Gated firmwares") are built unless `FM1_GATED=0` is set. A recipe that links every pin
-line's tree should skip the lines of the cores `sh build.sh --gated` names. Besides the tools above, the build needs
-`patch` (for `patches/`) and `numpy` for Python (SLOOP's generator, only with the gated firmwares).
+Packages for others leave out the gated firmwares (see "Gated firmwares"): set `FM1_GATED=0` (without it they are
+built). A recipe that links every pin line's tree should skip the lines of the cores `sh build.sh --gated` names.
+Besides the tools above, the build needs `patch` (for `patches/`) and `numpy` for Python (SLOOP's generator, only with
+the gated firmwares).
 
 ## Build your own package
 
@@ -186,7 +195,8 @@ included) and can install it:
   (`abuild-keygen`), and lets `abuild -r` install the build tools. The package goes to `~/packages/apk/<arch>/`;
   `--install` installs it. It needs Nura's py3-pillow (with raqm) from the Nura repository.
 
-Both build all the firmwares, **including the gated ones** (see "Gated firmwares"). `--no-gated` leaves those out.
+Both build all the firmwares, **including the gated ones** (see "Gated firmwares"): such a package is for your own
+use, not for passing on. `--no-gated` leaves those out.
 `--check` also runs the tests (some minutes more). The firmwares are downloaded at their pinned commits, a few
 hundred MB. If this checkout's `fm1vst-src/` already holds FM1VST at its pin (after a `sh build.sh`), it is copied
 instead. The distribution recipes (arch-builds, nura-builds) build from the pinned source archives instead, without

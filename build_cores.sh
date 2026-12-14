@@ -26,7 +26,7 @@ sh "$HERE/tools/fetch_sources.sh" fm1vst
 CMAKES=""; SUBS=""; PINNED=""
 for a in "$@"; do
     case "$a" in
-        choralroot)  C=choralroot/core_choralroot.cmake; S=ChoralRootFM1 ;;
+        choralroot)  C=choralroot/core_choralroot.cmake; S=ChoralRootFM1 ;;   # gated (firmware-sources.txt)
         coralflower) C=choralroot/core_coralflower.cmake; S=CoralFlower ;;
         felucca)     C=felucca_web/core_felucca.cmake; S=Felucca ;;
         fmini)       C=felucca_web/core_fmini.cmake; S=fmini-1 ;;
@@ -45,7 +45,7 @@ for a in "$@"; do
         dub)         C=plat/core_dub.cmake; S=fm1-dub ;;
         fomni)       C=plat/core_fomni.cmake; S=fm1-fomni ;;
         amb)         C=fm1base/core_amb.cmake; S=fm1-amb ;;
-        melodee)     C=melodee/core_melodee.cmake; S=melodee ;;
+        melodee)     C=melodee/core_melodee.cmake; S=melodee ;;            # gated
         sloop)       C=sloop/core_sloop.cmake; S=sloop-fm1 ;;              # gated (firmware-sources.txt)
         x0x)         C=plat/core_x0x.cmake; S=fm1-x0x ;;                   # gated
         loom)        C=fm1base/core_loom.cmake; S=fm1-loom ;;              # gated; patches/fm1-loom

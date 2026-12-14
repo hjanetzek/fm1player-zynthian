@@ -4,7 +4,7 @@
 # (uncommitted changes included), with abuild, on a Nura (postmarketOS / Alpine) device itself. Personal builds: all the
 # firmwares, the gated ones too (README "Gated firmwares"), unless --no-gated.
 #   sh package/build-apk.sh [--no-gated] [--check] [--install]
-#     --no-gated   leave out SLOOP, X0X and LOOM-8 (FM1_GATED=0)
+#     --no-gated   leave out the gated ones (FM1_GATED=0; sh build.sh --gated lists them)
 #     --check      run the tests too (make test, the widget test: some minutes more)
 #     --install    install the package afterwards (doas / sudo apk add)
 # Needs: abuild and git (installed with apk if missing, as root through doas or sudo); abuild installs the build tools
@@ -55,7 +55,7 @@ CACHE=""
 if [ "$(git -C "$REPO/fm1vst-src" rev-parse -q --verify HEAD 2>/dev/null)" = "$PIN" ]; then CACHE=$REPO/fm1vst-src; fi
 VER=$(cat "$REPO/VERSION")_git$(date +%Y%m%d)
 COMMIT=$(git -C "$REPO" rev-parse --short HEAD)
-GATED_TXT="with the gated firmwares (SLOOP, X0X, LOOM-8)"
+GATED_TXT="with the gated firmwares ($(sh "$REPO/build.sh" --gated | sed 's/ /, /g'))"
 [ "$GATED" = 1 ] || GATED_TXT="without the gated firmwares"
 CHECKDEPS="py3-pytest uniwidgets py3-pyside6"
 [ -z "$CHECK" ] || CHECKDEPS=""

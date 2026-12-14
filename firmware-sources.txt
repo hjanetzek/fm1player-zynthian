@@ -5,10 +5,12 @@
 # our fork's fm1player branch, upstream main (4370519) and our glue fixes, each meant for upstream.
 # path: where build_cores.sh expects the tree (relative to this repository).
 # Read by tools/fetch_sources.sh (the build scripts' downloads) and tools/firmware_sources.sh (SOURCES.txt).
-# Gated firmwares: a line "#gated <core> <what is unclear>" marks a core whose licence is not settled (build.sh builds
-# it unless FM1_GATED=0 or --no-gated; the README's "Gated firmwares" says why). Its pin lines stay ordinary lines.
+# Gated firmwares: a line "#gated <core> <what is unclear>" marks a core whose licence is not settled: left out of the
+# public builds (CI, releases, packages: FM1_GATED=0 or --no-gated), built in personal builds (a plain sh build.sh);
+# the README's "Gated firmwares" says why. Its pin lines stay ordinary lines.
 # Packagers: put each tree (e.g. an archive of the repository at the commit) at its path, then FM1_NO_FETCH=1 sh build.sh
 fm1vst        fm1vst-src                                 https://github.com/hjanetzek/FM1VST              fbea202ab2d3e42922e34301e90043ee0aaee13f
+#gated choralroot its CZ-1 and PROPHET engines compile in Casio's CZ-1 preset tones and Sequential's Prophet-5 / 10 factory programs as sound data; the rights stay with Casio and Sequential
 choralroot    fm1vst-src/cores/ChoralRootFM1             https://github.com/Quixotic7/ChoralRootFM1.git   47a2d8048fb43b35a667135836bce46da7310ad9
 coralflower   fm1vst-src/cores/CoralFlower               https://github.com/FicusFicusov/CoralFlower      46790b943bdb5e4143212d83dc495c832eefdbb8
 felucca       fm1vst-src/cores/Felucca                   https://github.com/hugelton/Felucca.git          a099e112dafc1654127ad5c9e560257dd0d31159
@@ -37,6 +39,7 @@ fomni         fm1vst-src/cores/fm1-fomni                 https://github.com/char
 amb           fm1vst-src/cores/fm1-amb                   https://github.com/charlesvestal/fm1-amb         b552bd0b62843894b737e43c90c63b323fb409ca
 amb           fm1vst-src/cores/fm1-amb/base              https://github.com/charlesvestal/fm1-base        97bb325e54d1f5a2187228956a350a2416f1c9f7
 amb           fm1vst-src/cores/fm1-amb/base/bsp          https://github.com/hugelton/felucca-bsp          7a9d4da25e966b7635b6282f6da87025a4568e7e
+#gated melodee its CZ and PROPHET engines compile in Casio's CZ-1 preset tones and Sequential's Prophet-5 / 10 factory programs as sound data; the rights stay with Casio and Sequential
 melodee       fm1vst-src/cores/melodee                   https://github.com/keremimo/melodee.git          165d177a425944f3d30b0b669255a6ed0050c3a5
 #gated sloop  the Hügelton icon atlas (assets/icons.png) is all rights reserved; the GPL section 7 permission asks for asset terms not yet published
 sloop         fm1vst-src/cores/sloop-fm1                 https://github.com/isod89/sloop-fm1.git          bac9c05ea7627449405aa10e48da21d75b6c8c56

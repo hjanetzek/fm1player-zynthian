@@ -11,7 +11,8 @@ What is in this package
   No firmware source code and no compiled firmware is in the source package.
 
 Binary releases (the CI-built fm1player.lv2 bundles, installed by the zynthian package) contain compiled firmware
-cores (cores/*.fm1core), built from the sources listed below at the commits listed in SOURCES.txt (in the bundle).
+cores (cores/*.fm1core) of all the firmwares below but the gated ones, built from the sources listed below at the
+commits listed in SOURCES.txt (in the bundle).
 Their complete corresponding source is published with each release as fm1player-firmware-sources.tar.xz.
 
 Firmwares: downloaded by the build scripts from their authors' repositories, at pinned commits, onto the user's own
@@ -20,11 +21,6 @@ LICENSING.md, LICENSES/). If you distribute a built core (a *.fm1core), or an im
 its complete corresponding source and these notices under its licence.
 
   Firmware       Source                                          Licence (as stated by the project)
-  choralroot     Quixotic7/FM1VST, cores/ChoralRootFM1           GPL-3.0-only (Felucca-based). Its CZ-1 and PROPHET
-                                                                 engines compile in Casio's CZ-1 preset tones and
-                                                                 Sequential's Prophet-5 / 10 factory programs as sound
-                                                                 data; the rights stay with Casio and Sequential
-                                                                 (its LICENSING.md)
   coralflower    Quixotic7/FM1VST, cores/CoralFlower             GPL-3.0-only
   felucca        Quixotic7/FM1VST, cores/Felucca                 GPL-3.0-only; Leo Kuroshita (Hugelton Instruments)
   fmini          Quixotic7/FM1VST, cores/fmini-1                 GPL-3.0-only (Felucca-based)
@@ -79,6 +75,13 @@ its complete corresponding source and these notices under its licence.
                                                                  (Jan125); MPL-2.0 parts of fm1-base; SIL OFL 1.1 fonts
   amb            Quixotic7/FM1VST, cores/fm1-amb                 MPL-2.0 (Charles Vestal); MPL-2.0 (fm1-base,
                                                                  felucca-bsp); SIL OFL 1.1 fonts
+  Gated (licence not settled: left out of the public builds and packages, FM1_GATED=0; built in personal
+  builds; README "Gated firmwares"):
+  choralroot     Quixotic7/FM1VST, cores/ChoralRootFM1           GPL-3.0-only (Felucca-based). Its CZ-1 and PROPHET
+                                                                 engines compile in Casio's CZ-1 preset tones and
+                                                                 Sequential's Prophet-5 / 10 factory programs as sound
+                                                                 data; the rights stay with Casio and Sequential
+                                                                 (its LICENSING.md)
   melodee        Quixotic7/FM1VST, cores/melodee                 GPL-3.0-only (keremimo; Felucca-based); MIT (DaisySP,
                                                                  Rings, Fukiai), Apache-2.0 (msfa), BSD-3-Clause (MAME's
                                                                  uPD933 model), GPL-2.0-or-later (reSID), SIL OFL 1.1
@@ -86,7 +89,6 @@ its complete corresponding source and these notices under its licence.
                                                                  CZ-1 preset tones and Sequential's Prophet-5 / 10
                                                                  factory programs as sound data; the rights stay with
                                                                  Casio and Sequential (its LICENSING.md)
-  Gated (licence not settled; built unless FM1_GATED=0; README "Gated firmwares"):
   sloop          Quixotic7/FM1VST, cores/sloop-fm1               GPL-3.0-only (isod89; Felucca-based); MIT, Apache-2.0
                                                                  (msfa), CC0 samples, SIL OFL 1.1 (Terminus). It
                                                                  compiles in Hügelton Instruments' icon atlas

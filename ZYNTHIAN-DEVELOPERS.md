@@ -6,10 +6,11 @@ Copyright (C) 2026 Ronald Summers and contributors. GPL-3.0-only (LICENSE, NOTIC
 
 An LV2 instrument (`urn:fm1player:lv2`) that plays the firmwares of the M-VAVE FM-1 (an open-hardware-style 27-key FM
 synth with a 240 x 240 screen) as loadable modules, and a Zynthian widget that shows the running firmware's own screen.
-The firmware cores are built from their authors' repositories (twenty-three are supported: ChoralRoot, CoralFlower,
-Felucca, FMini, GR!MM, Frodhes, GHOULBOX, JIANT FM, Mini-Tone, OberVave, Skiff, Echofield, Mighty Arp, Mutable Dreams,
-Vector37, ZEN-1, DUB-1, FoMni-1, AMB-1, Melodee, and the gated SLOOP, X0X and LOOM-8, whose licence is not settled
-and which `FM1_GATED=0` leaves out; README.md lists each one's authors and licence); a bank (LV2 state) selects one, and it can be changed while
+The firmware cores are built from their authors' repositories (twenty-three are supported: CoralFlower, Felucca,
+FMini, GR!MM, Frodhes, GHOULBOX, JIANT FM, Mini-Tone, OberVave, Skiff, Echofield, Mighty Arp, Mutable Dreams,
+Vector37, ZEN-1, DUB-1, FoMni-1, AMB-1, and the gated ChoralRoot, Melodee, SLOOP, X0X and LOOM-8, whose licence is
+not settled: `FM1_GATED=0` leaves them out of the public builds and packages, personal builds have them; README.md
+lists each one's authors and licence); a bank (LV2 state) selects one, and it can be changed while
 playing.
 
 ## What is in the package
@@ -18,15 +19,15 @@ playing.
 | --- | --- |
 | `fm1player_lv2.c`, `fm1player.map`, `Makefile`, `manifest.ttl`, `gen_ttl.py` | the plugin; `gen_ttl.py` writes `fm1player.ttl` from the cores found in `cores/` (one bank per core, its patches as presets; the banks and presets are declared in `manifest.ttl` too, which lilv 0.28 needs) |
 | `widget/zynthian_widget_fm1player.py`, `widget/zynthian_widget_fm1player.html` | the widget, a uniwidgets declaration (API 0.6: zynthian's Tk and Qt UIs; it falls back to `zynthian_widget_fm1player_tk.py`, the screen-only `zynthian_widget_base` subclass, without uniwidgets), and its help page, copied into the plugin bundle and declared in its `manifest.ttl` (`zyngui:widget`, apiVersion 1, `zyngui:help`). The bundle's own widget, so zynthian needs no tie-break between widgets |
-| `.github/`, `tools/`, `package/`, `VERSION` | CI build and releases (with the cores and their sources), the zynthian package (Plugins/FM1Player) |
+| `.github/`, `tools/`, `package/`, `VERSION` | CI build and releases (with the cores but the gated ones, and their sources), the zynthian package (Plugins/FM1Player) |
 | `build.sh`, `build_cores.sh`, `patches/` | download the firmwares at pinned commits and build each as a `*.fm1core` module with FM1VST's recipes (`patches/`: fixes for the native 64-bit build, applied to a copy) |
 | `firmware-sources.txt` | the pins (`core path repository commit` per source tree and submodule): what the build scripts fetch (`tools/fetch_sources.sh`), what `SOURCES.txt` lists; with `FM1_NO_FETCH=1` the scripts use trees already at those paths, no git (packagers: README, "For packagers") |
 | `fm1core.h` | FM1VST's core interface (ABI 5 / 6, with its optional module symbols), unchanged |
 | `test/` | a host harness (loads the .so as an LV2 host would, plays and switches firmwares, checks audio and the published screen), a pass over every core (`test_cores.c`: boots, screen, a note sounds; prints each one's CPU cost) and the widget tests |
 
 No firmware source and no binaries are in the source tree. The CI releases of zynthian/fm1player (installed by the
-zynthian package) do contain the built cores, with their corresponding source (`fm1player-firmware-sources.tar.xz`
-in each release, `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
+zynthian package) do contain the built cores (not the gated ones: `FM1_GATED=0`), with their corresponding source
+(`fm1player-firmware-sources.tar.xz` in each release, `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
 
 ## How it works
 

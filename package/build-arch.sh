@@ -4,7 +4,7 @@
 # is (uncommitted changes included), with makepkg. Personal builds: all the firmwares, the gated ones too (README
 # "Gated firmwares"), unless --no-gated.
 #   sh package/build-arch.sh [--no-gated] [--check] [--install] [--nodeps]
-#     --no-gated   leave out SLOOP, X0X and LOOM-8 (FM1_GATED=0)
+#     --no-gated   leave out the gated ones (FM1_GATED=0; sh build.sh --gated lists them)
 #     --nodeps     install no build tools: use what PATH has (e.g. a Python venv with fontTools)
 #     --check      run the tests too (make test, the widget test: some minutes more)
 #     --install    install the package afterwards (sudo pacman -U)
@@ -49,7 +49,7 @@ CACHE=""
 if [ "$(git -C "$REPO/fm1vst-src" rev-parse -q --verify HEAD 2>/dev/null)" = "$PIN" ]; then CACHE=$REPO/fm1vst-src; fi
 VER=$(cat "$REPO/VERSION")_git$(date +%Y%m%d)
 COMMIT=$(git -C "$REPO" rev-parse --short HEAD)
-GATED_TXT="with the gated firmwares (SLOOP, X0X, LOOM-8)"
+GATED_TXT="with the gated firmwares ($(sh "$REPO/build.sh" --gated | sed 's/ /, /g'))"
 [ "$GATED" = 1 ] || GATED_TXT="without the gated firmwares"
 
 cat > "$OUT/PKGBUILD" <<EOT
