@@ -1,7 +1,8 @@
 <h1>FM1Player</h1>
 <p>Plays the firmwares of the FM-1 synthesizer (FM1VST cores) as an instrument: ChoralRoot, CoralFlower, Felucca,
-FMini, GR!MM, Frodhes, GHOULBOX, JIANT FM, Mini-Tone, OberVave, Skiff, Echofield, Mighty Arp, Mutable Dreams, Vector37
-and ZEN-1. Pick the firmware with the <b>banks</b> (one per firmware) and its sound with the <b>presets</b>.</p>
+FMini, GR!MM, Frodhes, GHOULBOX, JIANT FM, Mini-Tone, OberVave, Skiff, Echofield, Mighty Arp, Mutable Dreams, Vector37,
+ZEN-1, DUB-1, FoMni-1, AMB-1 and Melodee, and the <i>gated</i> SLOOP, X0X and LOOM-8 (their licence is not settled:
+see the end of this page; a build may leave them out). Pick the firmware with the <b>banks</b> (one per firmware) and its sound with the <b>presets</b>.</p>
 
 <h2>The widget</h2>
 <p>The whole FM-1: the running firmware's own screen (live, as on the unit), its 27 keys, 14 buttons, seven knobs,
@@ -40,8 +41,8 @@ between them; touching a knob selects its group. Each step of a zynthian knob is
 amber frame) until you tap it again. Tap HOLD again (or BACK) to let go of everything. Latches also go when the
 firmware changes or reboots, and when the widget hides.</p>
 <p><b>Guards</b>: some holds are destructive on the unit. OCT- + OCT+ held 5 s enters the firmware update mode on
-ZEN-1, Vector37, the fm1-base firmwares (Echofield, Mighty Arp, Mutable Dreams) and the Felucca-based ones
-(ChoralRoot: with HOME) and halts the firmware; ZEN-1's SAVE held 3 s
+ZEN-1, Vector37, the fm1-base firmwares (Echofield, Mighty Arp, Mutable Dreams, AMB-1, LOOM-8) and the Felucca-based
+ones (ChoralRoot: with HOME) and halts the firmware; ZEN-1's SAVE held 3 s
 resets everything. Through HOLD, OCT- and OCT+ are never held together, and a latched SAVE on ZEN-1 is let go of
 after 2.5 s. With your fingers on the panel you can still do both on purpose.</p>
 
@@ -78,10 +79,21 @@ continue play and stop the looper</td><td>by hand, once: Options &gt; MIDI Clock
 <td>MIDI page &gt; CLOCK = EXT (the default)</td></tr>
 <tr><td>Mighty Arp</td><td>each clock pulse is an arp step; without a clock the arp waits</td>
 <td>by hand: GLOBAL &gt; CLOCK = EXT (kept after SAVE)</td></tr>
+<tr><td>DUB-1, AMB-1</td><td>the generative piece's steps and tempo; start from the top / continue / stop</td>
+<td>none: it always follows (half a second without pulses: its own tempo again)</td></tr>
+<tr><td>FoMni-1</td><td>rhythm steps and tempo; start / continue / stop</td><td>none: it always follows</td></tr>
+<tr><td>X0X</td><td>sequencer tempo and steps; start / continue / stop</td><td>none: it always follows ("TEMPO:
+FOLLOWING MIDI CLOCK")</td></tr>
+<tr><td>LOOM-8</td><td>sequencer tempo and steps; start / continue / stop</td><td>GLO &gt; Setup &gt; CLOCK =
+receive (the default; kept across projects)</td></tr>
+<tr><td>Melodee</td><td>as Felucca, and song position; it needs a start or continue first, and stops after half a
+second without pulses</td><td>by hand, once: GLO &gt; GLOBAL &gt; CLK = USB (default INT; it is kept)</td></tr>
+<tr><td>SLOOP</td><td>tempo (averaged over 8 beats), sequencer; start / continue / stop</td><td>by hand, once: GLO
+&gt; SYSTEM &gt; SYNC = USB (default INT; it is kept)</td></tr>
 <tr><td>OberVave, GR!MM, Vector37</td><td>nothing here: they keep their own tempo</td><td>-</td></tr>
 <tr><td>ZEN-1</td><td>nothing (no tempo)</td><td>-</td></tr>
 </table>
-<p>Only Skiff uses Song Position: after a jump in the song the others play on from where they were. Stop and
+<p>Only Skiff and Melodee use Song Position: after a jump in the song the others play on from where they were. Stop and
 start from the beginning lines them up again.</p>
 
 <h2>MIDI channels and tracks</h2>
@@ -121,6 +133,21 @@ SAVE)</td></tr>
 CC 16-19 / 48-51 on 16 are the macros</td><td>GLO &gt; MIDI: SELECT picks the track, K3 MIDI IN = OFF / CH 1-16
 (several tracks on one channel play together); K4 CH16 MACROS; kept after Stop + SAVE</td></tr>
 <tr><td>Vector37, ZEN-1</td><td>1</td><td>every channel</td><td>none</td></tr>
+<tr><td>DUB-1, AMB-1</td><td>1 (generative)</td><td>1: a note switches that note of the scale on or off (DUB-1: CCs
+on 1 turn the knobs); others ignored</td><td>none</td></tr>
+<tr><td>FoMni-1</td><td>1</td><td>1 strums the nearest string, 2 the chord (held keys), 3 the unit's keys</td>
+<td>none</td></tr>
+<tr><td>Melodee</td><td>4 synth tracks (+ 4 MIDI-only)</td><td>1-4 &rarr; T1-T4; 10 &rarr; the track with the 909
+(DRUM) engine</td><td>GLO &gt; SYSTEM &gt; ROUT = CH1-4 / SEL / CH5-8 / CH9-12 / CH13-16, DRUM (10); kept (ROUT also
+loaded with a project)</td></tr>
+<tr><td>SLOOP</td><td>3 synth tracks + drums</td><td>1-3 &rarr; T1-T3, 10 &rarr; drums (T4); others play the
+selected track; program change sets a track's sound</td><td>GLO &gt; MIDI: CH1-CH3, CH4, OTHER = SEL / OFF; GLO &gt;
+SYSTEM &gt; IN = NOTES / CLOCK / CH n (kept)</td></tr>
+<tr><td>X0X</td><td>5 parts</td><td>2 303A, 3 303B, 4 break slices (notes 36-43), 10 the 909, 11 the 808 (GM drum
+notes); 1 the mixer's CCs</td><td>GLO &gt; MIDI &gt; 909 / 808 / 303A / 303B / BREAK MIDI CH (OFF, 1-16), MIX MIDI
+CH (kept)</td></tr>
+<tr><td>LOOM-8</td><td>8 tracks</td><td>1-8 &rarr; T1-T8; 9 / 10 the FX (CCs); 11 the master and scenes (notes
+36-67 or program change 0-31 pick scenes 1-32); 12-16 the selected track</td><td>none (fixed)</td></tr>
 </table>
 <p><b>SEL</b> (and OberVave's OMNI): every channel plays the selected track. <b>Drums</b>: a DRUM track (Felucca,
 GHOULBOX, JIANT FM, Mini-Tone, Skiff) plays the General MIDI drum notes on its own channel (36 kick, 38 snare, 39
@@ -149,8 +176,10 @@ you hear a crackle (an xrun): then go back to Safe. Switching is fine at any tim
 </ul>
 <p>On a Chromebook Duet (256 frames at 48 kHz) Low played without a dropout for ChoralRoot, CoralFlower, Felucca,
 FMini, GR!MM, Echofield, Mutable Dreams and Vector37 (GR!MM and Mutable Dreams use most of the cycle: with many busy
-chains they may crackle). ZEN-1 crackles in Low when it changes presets or scenes: keep it on Safe. The newer firmwares
-are not measured yet.</p>
+chains they may crackle). Low is <b>not suitable for ZEN-1</b>: it crackles when it changes presets or scenes (its redraws take up to 10 ms):
+keep it on Safe. <b>Mutable Dreams</b> is borderline in Low (it uses up to ~85 % of a cycle): with busier chains it
+may crackle. The newer firmwares are not measured yet (Melodee, SLOOP, X0X and LOOM-8 run the unit's second CPU core
+on the same thread: expect them to be the heaviest).</p>
 
 <h2>Tips</h2>
 <ul>
@@ -172,5 +201,12 @@ folder has the details). ChoralRoot (Quixotic7), CoralFlower (FicusFicusov), Fel
 Instruments), FMini (ruppert), GR!MM (GRiMMBIENT), Frodhes (Leonardo Mirabal), GHOULBOX (Jason Persinger), JIANT FM
 (juanjiant-bit), Mini-Tone (Stephane Schmitz), OberVave (zvenson), Skiff (illuminus5), Vector37 (genkigenki) and
 ZEN-1 (aceyprime): GPL-3.0. Echofield (Philip Bos): MIT. Mighty Arp (Nick Culbertson): MPL-2.0. Mutable Dreams
-(kidbee85-beep): GPL-3.0. Most build on Felucca (Hügelton Instruments), Dinghy (zvenson) or fm1-base (Charles
+(kidbee85-beep): GPL-3.0. DUB-1 (Santiago Beguería), FoMni-1 (Charles Vestal) and Melodee (keremimo): GPL-3.0
+(Melodee compiles in Casio's CZ-1 tones and Sequential's Prophet-5 programs as sound data; the rights stay with
+Casio and Sequential). AMB-1 (Charles Vestal): MPL-2.0. Most build on Felucca (Hügelton Instruments), Dinghy (zvenson) or fm1-base (Charles
 Vestal).</p>
+<p><b>Gated firmwares</b> (their licence is not settled; a build may leave them out, and they may be removed):
+<b>SLOOP</b> (isod89, GPL-3.0): it compiles in Hügelton Instruments' icon atlas, all rights reserved, whose terms
+for this use are not published yet. <b>X0X</b> (Charles Vestal, GPL-3.0): its 909 hi-hat, ride and crash samples
+come "from ER-99 via 9W9", and whether they are original recordings is not confirmed. <b>LOOM-8</b> (Charles Vestal,
+GPL-3.0): since 0.14 it builds in the same 909 cymbals.</p>

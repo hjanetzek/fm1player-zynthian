@@ -70,8 +70,43 @@ its complete corresponding source and these notices under its licence.
                                                                  SIL OFL 1.1 (Terminus)
   zen1           Quixotic7/FM1VST, cores/zen-1                   GPL-3.0-only; Apache-2.0 (msfa), SIL OFL 1.1 fonts,
                                                                  CC0 recordings, public-domain Moon image
+  dub            Quixotic7/FM1VST, cores/fm1-dub                 GPL-3.0-only (Santiago Beguería; a fork of AMB-1 by
+                                                                 Charles Vestal, on Felucca's platform layer; the
+                                                                 plate reverb from FoMni-1); SIL OFL 1.1 fonts
+                                                                 (Barlow Semi Condensed, Terminus)
+  fomni          Quixotic7/FM1VST, cores/fm1-fomni               GPL-3.0-only (Charles Vestal, on Felucca's platform
+                                                                 layer); CC0 rhythm and wave data from Chordian
+                                                                 (Jan125); MPL-2.0 parts of fm1-base; SIL OFL 1.1 fonts
+  amb            Quixotic7/FM1VST, cores/fm1-amb                 MPL-2.0 (Charles Vestal); MPL-2.0 (fm1-base,
+                                                                 felucca-bsp); SIL OFL 1.1 fonts
+  melodee        Quixotic7/FM1VST, cores/melodee                 GPL-3.0-only (keremimo; Felucca-based); MIT (DaisySP,
+                                                                 Rings, Fukiai), Apache-2.0 (msfa), BSD-3-Clause (MAME's
+                                                                 uPD933 model), GPL-2.0-or-later (reSID), SIL OFL 1.1
+                                                                 fonts. Its CZ and PROPHET engines compile in Casio's
+                                                                 CZ-1 preset tones and Sequential's Prophet-5 / 10
+                                                                 factory programs as sound data; the rights stay with
+                                                                 Casio and Sequential (its LICENSING.md)
+  Gated (licence not settled; built unless FM1_GATED=0; README "Gated firmwares"):
+  sloop          Quixotic7/FM1VST, cores/sloop-fm1               GPL-3.0-only (isod89; Felucca-based); MIT, Apache-2.0
+                                                                 (msfa), CC0 samples, SIL OFL 1.1 (Terminus). It
+                                                                 compiles in Hügelton Instruments' icon atlas
+                                                                 (assets/icons.png), all rights reserved: its GPL
+                                                                 section 7 permission asks for asset terms that are
+                                                                 not published yet
+  x0x            Quixotic7/FM1VST, cores/fm1-x0x                 GPL-3.0-only (Charles Vestal); 909 / 808 / 303 ports
+                                                                 of 9W9, 8W8, schwung-303 (GPL-3.0; Open303 MIT); the
+                                                                 break generator from BB Gen by mestela (with the
+                                                                 author's permission); SIL OFL 1.1 fonts. Its 909
+                                                                 hi-hat, ride and crash samples ("ER-99 via 9W9",
+                                                                 said to be GPL-3.0) are of unverified origin: they
+                                                                 may be TR-909 ROM recordings
+  loom           Quixotic7/FM1VST, cores/fm1-loom                GPL-3.0-only as a whole (Charles Vestal; MPL-2.0
+                                                                 files, fm1-base and felucca-bsp MPL-2.0; MIT, BSD-2,
+                                                                 Apache-2.0 parts; CC0 recordings; SIL OFL 1.1 fonts).
+                                                                 Since 0.14 it builds in the same 909 cymbals as X0X.
+                                                                 Built with patches/fm1-loom (64-bit pool sizes)
   The firmware build recipes (CMake) come from FM1VST (GPL-3.0-only) and are patched on the user's machine, not copied here.
 
 Combining MPL-2.0 files with GPL-3.0 code, and Apache-2.0 and MIT code with GPL-3.0 code, is permitted by those licences;
 a built core is therefore GPL-3.0-only as a whole. Names and trademarks (FM-1, Felucca, Mutable Instruments, Yamaha DX7,
-and others) belong to their owners; this package is not affiliated with or endorsed by them.
+Roland TR-909, Casio CZ-1, Prophet-5, and others) belong to their owners; this package is not affiliated with or endorsed by them.
