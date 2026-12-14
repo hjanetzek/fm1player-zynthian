@@ -58,7 +58,8 @@ in each release, `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
   extension the controllers show what was last written (the firmware still plays right; the widget's value texts
   come from the shared memory).
 - Events are timestamped: everything `run()` queues (MIDI, port changes, clock) carries the device sample it is due at
-  (`fp_ar` at frame 0 + the frame offset at 44.1 kHz + a fixed 42.6 ms), and the worker applies it before that device ms.
+  (`fp_ar` at frame 0 + the frame offset at 44.1 kHz + a fixed FP_LAT: the firmware's ring + 9.0 ms, 26.3 ms for most,
+  42.6 ms for ZEN-1; Low 7.8 ms), and the worker applies it before that device ms.
   So the latency is fixed and the jitter at most 1 ms (before: a period plus the worker's bursts).
 - `clock` (Off / Transport / MIDI in, default Transport) is an enumerated control port. Transport makes 24-ppqn MIDI clock
   plus FA / FB / FC / F2 from `time:Position`, which jalv writes into every atom input on each transport change (the

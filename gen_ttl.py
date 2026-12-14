@@ -71,8 +71,8 @@ for k in range(27):
 ports.append(("clock", "Clock", "1", "0", "2", "lv2:portProperty lv2:integer , lv2:enumeration ;\n"
               "        lv2:scalePoint [ rdfs:label \"Off\" ; rdf:value 0 ] , [ rdfs:label \"Transport\" ; rdf:value 1 ] ,\n"
               "            [ rdfs:label \"MIDI in\" ; rdf:value 2 ] ;"))
-# Latency (fm1player_lv2.c C_LATENCY): who runs the firmware. Safe (default): a worker thread, 35 ms ahead in a ring, events
-#   reach the firmware 42.6 ms after they were played; Low: the audio thread itself, the device ms each period takes, events
+# Latency (fm1player_lv2.c C_LATENCY): who runs the firmware. Safe (default): a worker thread, 17 ms ahead in a ring (ZEN-1
+#   35 ms), events reach the firmware 26.3 ms after they were played (ZEN-1 42.6 ms); Low: the audio thread itself, the device ms each period takes, events
 #   7.8 ms after (a firmware whose worst period does not fit the audio cycle is heard as xruns: see the README's table)
 ports.append(("latency", "Latency", "0", "0", "1", "lv2:portProperty lv2:integer , lv2:enumeration ;\n"
               "        lv2:scalePoint [ rdfs:label \"Safe\" ; rdf:value 0 ] , [ rdfs:label \"Low\" ; rdf:value 1 ] ;"))

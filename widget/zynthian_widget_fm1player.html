@@ -141,8 +141,8 @@ and the FM1Player chain on ALL plays them on the tracks. Each takes one of zynth
 <h2>Latency</h2>
 <p>The <b>Latency</b> control (on zynthian's controller pages) chooses who runs the firmware:</p>
 <ul>
-<li><b>Safe</b> (default): a helper thread runs it about 35 ms ahead, which absorbs the firmware's slow moments (screen
-redraws). What you play is heard 42.6 ms later.</li>
+<li><b>Safe</b> (default): a helper thread runs it about 17 ms ahead (ZEN-1: 35 ms), which absorbs the firmware's slow
+moments (screen redraws). What you play is heard 26.3 ms later (ZEN-1: 42.6 ms).</li>
 <li><b>Low</b>: zynthian's audio thread runs it, as a synth plugin is usually run. What you play reaches the firmware 7.8
 ms later, still exactly in time, so the Clock keeps working. If the firmware needs more time than one audio cycle has,
 you hear a crackle (an xrun): then go back to Safe. Switching is fine at any time (a short jump in the sound).</li>
