@@ -149,6 +149,7 @@ static void fp_bs_worker_reset(void)
     fp_bs.debt_us = fp_bs.max_debt_us = 0;
     fp_bs.behind = fp_bs.max_behind = fp_bs.over = fp_bs.max_over = 0;
     fp_bs.max_wake_late_us = 0;
+    fp_bs.params_sum_us = fp_bs.params_max_us = 0;
 }
 static double fp_bs_part[5];                             /* this ms: tick, frame, idle, audio, publish */
 /* the device ms `ms` (its CPU time and parts) into its host period; a period is counted when the next one begins */
@@ -962,7 +963,18 @@ static void fp_dev_step(fp_dev_t *d, int low)
             fp_apply_buttons(d);
     }
     fp_run_ms(d);
+#ifdef FM1_BURST_STATS
+    {
+        const double pt = BS_NOW();
+#endif
     fpp_tick(d, d->last_frame == d->ms - 1u);           /* the firmware parameters (fm1params.h): read back, waiting writes */
+#ifdef FM1_BURST_STATS
+        const double pd = BS_NOW() - pt;
+        fp_bs.params_sum_us += pd;
+        if (pd > fp_bs.params_max_us)
+            fp_bs.params_max_us = pd;
+    }
+#endif
     fp_dev_ms = d->ms;
     if (d->ms == d->boot_ms)
         fp_ready_boots = fp_boots;

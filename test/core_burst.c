@@ -33,6 +33,8 @@
 #include <errno.h>
 #include <pthread.h>
 #include <sched.h>
+#include <fcntl.h>
+#include <sys/mman.h>
 #include <lv2/core/lv2.h>
 #include <lv2/atom/atom.h>
 #include <lv2/atom/forge.h>
@@ -130,6 +132,8 @@ static void midi(uint32_t fr, uint8_t a, uint8_t b, uint8_t c)
     }
 }
 
+static volatile uint32_t *shm_word;                         /* the shm header's reader word (-W) */
+static int watched;                                         /* -W: a reader shows the screen (bumps that word) */
 /* one period: the Position if the transport changed, the MIDI, run(); then wait for the next period's time */
 static void period(void)
 {
@@ -157,6 +161,8 @@ static void period(void)
     }
     nsamp += 2 * period_n;
     periods_run++;
+    if (watched && shm_word && periods_run % (long)(0.25 * rate / period_n + 1) == 0)
+        __atomic_store_n(shm_word, *shm_word + 1u, __ATOMIC_RELAXED);
     if (tp.rolling)
         tp.q += period_n * tp.bpm / 60.0 / rate;
     next_t.tv_nsec += (long)llround(period_n * 1e9 / rate);
@@ -327,6 +333,7 @@ static double pcth(const uint32_t *hist, uint64_t n, double q)
 static double pct(const fm1burst_t *b, double q) { return pcth(b->hist, b->n, q); }
 
 static const char *core;
+static const char *ws_name(int w) { return w == 0 ? "other" : w == 1 ? "nice" : w == 2 ? "uclamp" : w == 3 ? "fifo" : "-"; }
 static snap_t s0;
 static long p0, late0;
 static int ms0, und0, lowlate0;
@@ -361,6 +368,7 @@ static void phase_end(const char *name)
            "max_frame_part=%.3f max_idle_part=%.3f max_publish=%.3f "
            "max_debt=%.3f behind_run=%u over_run=%u wake_late_max=%.3f open_ms=%.1f boots=%u "
            "ar_target=%u min_fill=%u min_fill_ms=%.2f min_fill_primed=%u min_fill_primed_ms=%.2f drawdown=%u drawdown_ms=%.2f "
+           "params_mean=%.4f params_max=%.3f worker_sched=%s watched=%d "
            "underruns=%u underruns_primed=%u fp_underruns=%d late_periods=%ld late_max=%.3f low_late=%d owner=%d rms=%.4f peak=%.3f %s\n",
            core, name, secs, fpdbg(1) - ms0, (unsigned long long)b.n, (unsigned long long)b.n_frame,
            pct(&b, 0.5), pct(&b, 0.99), pct(&b, 0.999), b.max_us / 1000.0, b.max_cpu_us / 1000.0, b.max_ms, b.max_frame,
@@ -379,6 +387,7 @@ static void phase_end(const char *name)
            b.max_debt_us / 1000.0, b.max_behind, b.max_over, b.max_wake_late_us / 1000.0, b.open_us / 1000.0, b.boots,
            b.ar_target, mf, mf / 44.1, mfp, mfp / 44.1, b.ar_target > mfp ? b.ar_target - mfp : 0,
            b.ar_target > mfp ? (b.ar_target - mfp) / 44.1 : 0.0,
+           b.n ? b.params_sum_us / (double)b.n / 1000.0 : 0, b.params_max_us / 1000.0, ws_name(fpdbg(8)), watched,
            b.underruns, b.underruns_primed, fpdbg(2) - und0, late_periods - late0, late_max_us / 1000.0, fpdbg(6) - lowlate0, fpdbg(7),
            nsamp ? sqrt(sumsq / (double)nsamp) : 0, peak, ld);
     fflush(stdout);
@@ -472,6 +481,38 @@ static void ph_knobs(double s)
     midi(0, 0xB0, 123, 0);
     period();
 }
+/* a firmware switch every 6 s, between the core and another (-X), notes beside: the silence each switch leaves
+ * (the ring runs dry while the worker closes one and powers on the other) */
+static const char *other_core = "choralroot";
+static void ph_switch(double s)
+{
+    long i, n = periods_of(s), every = periods_of(6.0);
+    int k = 0, u0 = 0, maxgap = 0, nsw = 0;
+    for (i = 0; i < n; i++) {
+        if (i % every == 0) {
+            if (nsw) {
+                int g = fpdbg(2) - u0;
+                if (g > maxgap)
+                    maxgap = g;
+            }
+            u0 = fpdbg(2);
+            choose(k++ % 2 ? core : other_core, 0);
+            nsw++;
+        }
+        beside_notes(i);
+        period();
+    }
+    if (nsw) {
+        int g = fpdbg(2) - u0;
+        if (g > maxgap)
+            maxgap = g;
+    }
+    choose(core, 0);
+    printf("# switch core=%s other=%s switches=%d max_gap_frames=%d max_gap_ms=%.1f\n", core, other_core, nsw, maxgap,
+           maxgap / 44.1);
+    midi(0, 0xB0, 123, 0);
+    period();
+}
 static void press(int btn)
 {
     ctl[P_BTN0 + btn] = 1.0f;
@@ -509,7 +550,7 @@ int main(int argc, char **argv)
 {
     const char *so, *phases = "boot,idle,notes,preset,knobs,seq";
     double secs = 60.0, boot_s = 10.0;
-    int fifo = 83, i, opt, low = 0;
+    int fifo = 83, i, opt, low = 0, uri = 0;
     void *dl;
     LV2_Descriptor *(*get)(uint32_t);
     static LV2_URID_Map map = {0, map_cb};
@@ -517,7 +558,7 @@ int main(int argc, char **argv)
     const LV2_Feature *feats[] = {&fmap, 0};
     char bundle[600], *slash, phase[32];
     const char *p;
-    while ((opt = getopt(argc, argv, "p:r:t:b:f:P:L")) != -1) {
+    while ((opt = getopt(argc, argv, "p:r:t:b:f:P:LUWX:")) != -1) {
         switch (opt) {
         case 'p': period_n = (uint32_t)atoi(optarg); break;
         case 'r': rate = atof(optarg); break;
@@ -526,6 +567,9 @@ int main(int argc, char **argv)
         case 'f': fifo = atoi(optarg); break;
         case 'P': phases = optarg; break;
         case 'L': low = 1; break;
+        case 'U': uri = 1; break;
+        case 'W': watched = 1; break;
+        case 'X': other_core = optarg; break;
         default: return 2;
         }
     }
@@ -550,7 +594,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s: not a burst build (fm1player_burst missing: make burst)\n", so);
         return 1;
     }
-    d = get(0);
+    d = get(uri);                                           /* -U: the Felucca URI (its parameter ports, unconnected) */
     snprintf(bundle, sizeof bundle, "%s", so);
     if ((slash = strrchr(bundle, '/')))
         *slash = 0;
@@ -564,6 +608,18 @@ int main(int argc, char **argv)
     h = d->instantiate(d, rate, bundle, feats);
     if (!h)
         return 1;
+    {   /* the shm file's reader word (-W) */
+        char f[300];
+        const char *dir = getenv("FM1_SHM_DIR");
+        int fd;
+        snprintf(f, sizeof f, "%s/fm1player_%d", dir && *dir ? dir : "/dev/shm", (int)getpid());
+        if ((fd = open(f, O_RDWR)) >= 0) {
+            void *m = mmap(0, 32, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            if (m != MAP_FAILED)
+                shm_word = (volatile uint32_t *)((uint8_t *)m + 24);
+            close(fd);
+        }
+    }
     u_midi = map_cb(0, LV2_MIDI__MidiEvent);
     u_pos = map_cb(0, LV2_TIME__Position);
     u_frame = map_cb(0, LV2_TIME__frame);
@@ -596,9 +652,11 @@ int main(int argc, char **argv)
             e = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
         }
         pthread_getschedparam(pthread_self(), &pol, &sp);
-        printf("# core=%s rate=%.0f period=%u run_thread=%s prio=%d%s worker=SCHED_OTHER (created before)\n", core, rate,
+        printf("# core=%s uri=%s rate=%.0f period=%u run_thread=%s prio=%d%s worker created before (FM1_WORKER_SCHED=%s) "
+               "watched=%d\n", core, uri ? "felucca" : "generic", rate,
                period_n, pol == SCHED_FIFO ? "SCHED_FIFO" : "SCHED_OTHER", sp.sched_priority,
-               e ? " (FIFO refused: no RLIMIT_RTPRIO)" : "");
+               e ? " (FIFO refused: no RLIMIT_RTPRIO)" : "", getenv("FM1_WORKER_SCHED") ? getenv("FM1_WORKER_SCHED") : "default",
+               watched);
         fflush(stdout);
     }
     clock_gettime(CLOCK_MONOTONIC, &next_t);
@@ -621,6 +679,7 @@ int main(int argc, char **argv)
             else if (!strcmp(phase, "preset")) ph_preset(secs);
             else if (!strcmp(phase, "knobs")) ph_knobs(secs);
             else if (!strcmp(phase, "seq")) ph_seq(secs);
+            else if (!strcmp(phase, "switch")) ph_switch(secs);
             else { fprintf(stderr, "unknown phase %s\n", phase); continue; }
             phase_end(phase);
         }

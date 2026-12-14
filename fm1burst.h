@@ -35,6 +35,7 @@ typedef struct {
     uint32_t behind, max_behind;                         /* consecutive device ms with debt > 0 */
     uint32_t over, max_over;                             /* consecutive device ms over 1 ms each */
     double max_wake_late_us;                             /* the worker's 1 ms sleep: the latest wake-up after its target */
+    double params_sum_us, params_max_us;                 /* fpp_tick (a firmware URI's parameters): read-back and texts */
     double open_us;                                      /* the last power-on (close + open + init) */
     uint32_t boots;
     /* the device ms that fall into one host period (FM1_BURST_PERIOD_US, default 256 frames at 48 kHz): what the core
