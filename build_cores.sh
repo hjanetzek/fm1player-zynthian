@@ -67,12 +67,12 @@ done
 rm -rf "$BLD"; mkdir -p "$BLD/shim/os" "$BLD/cores"
 for d in core-glue core-api engine tests tools LICENSE; do ln -s "$SRC/$d" "$BLD/$d"; done
 # the firmware trees: symlinks, except a firmware with patches/<its folder>/*.patch (fixes for the native 64-bit build,
-# each meant for upstream): a copy with the patches applied (patch -p1, no git)
+# each meant for upstream): a copy with the patches applied (patch -p1, no git; busybox's patch does too)
 for t in "$SRC"/cores/*; do
     n=${t##*/}
     if ls "$HERE/patches/$n/"*.patch >/dev/null 2>&1 && [ -n "$(ls -A "$t")" ]; then
         cp -a "$t" "$BLD/cores/$n"
-        for p in "$HERE/patches/$n/"*.patch; do echo "patching cores/$n: ${p##*/}"; patch -s -p1 -d "$BLD/cores/$n" < "$p"; done
+        for p in "$HERE/patches/$n/"*.patch; do echo "patching cores/$n: ${p##*/}"; (cd "$BLD/cores/$n" && patch -p1 < "$p" >/dev/null); done
     else
         ln -s "$t" "$BLD/cores/$n"
     fi
@@ -106,9 +106,10 @@ s = s.replace(old, '    if(DEFINED FM1_COMMIT_${id})\n        set(commit "${FM1_
 old = 'ERROR_QUIET RESULT_VARIABLE _rc)\n'
 i = s.index(old, s.index('if(DEFINED FM1_COMMIT_${id})')) + len(old)
 s = s[:i] + '    endif()\n' + s[i:]
-# clang's -ivfsoverlay in a recipe's FLAGS (the compiler reads one file of the firmware from the glue instead: LOOM-8's
-# app/plat_loom.c), for any compiler: a folder of symlinks to that file's folder, the file itself mapped to the glue's,
-# first on the quoted include path (-iquote), so the unit's #include "app.c" finds it there and app.c the mapped file
+# clang's -ivfsoverlay in a recipe's FLAGS (the compiler reads files of the firmware from the glue instead: LOOM-8's
+# app/plat_loom.c), for any compiler: a folder of symlinks to those files' folders, each mapped file a one-line
+# #include of the glue's, first on the quoted include path (-iquote), so the unit's #include "app.c" finds it there and
+# app.c the mapped file
 old = '    set_source_files_properties(${glue}/${A_UNIT} PROPERTIES\n'
 assert s.count(old) == 1, "FM1Cores.cmake changed upstream: the unit's flags were not found"
 s = s.replace(old, '''    set(_fl "")
@@ -118,20 +119,25 @@ s = s.replace(old, '''    set(_fl "")
             set(_sh ${CMAKE_BINARY_DIR}/core_vfs/${id}.d)
             string(JSON _n LENGTH "${_j}" roots)
             math(EXPR _n "${_n} - 1")
-            foreach(_i RANGE ${_n})
+            file(REMOVE_RECURSE ${_sh})
+            file(MAKE_DIRECTORY ${_sh})
+            foreach(_i RANGE ${_n})            # (the folders' files first, then the mapped ones over them)
                 string(JSON _name GET "${_j}" roots ${_i} name)
-                string(JSON _ext GET "${_j}" roots ${_i} external-contents)
                 get_filename_component(_dir ${_name} DIRECTORY)
-                get_filename_component(_base ${_name} NAME)
-                file(MAKE_DIRECTORY ${_sh})
                 file(GLOB _sib ${_dir}/*)
                 foreach(_s ${_sib})
                     get_filename_component(_b ${_s} NAME)
-                    file(REMOVE ${_sh}/${_b})
-                    file(CREATE_LINK ${_s} ${_sh}/${_b} SYMBOLIC)
+                    if(NOT EXISTS ${_sh}/${_b})
+                        file(CREATE_LINK ${_s} ${_sh}/${_b} SYMBOLIC)
+                    endif()
                 endforeach()
-                file(REMOVE ${_sh}/${_base})
-                file(CREATE_LINK ${_ext} ${_sh}/${_base} SYMBOLIC)
+            endforeach()
+            foreach(_i RANGE ${_n})
+                string(JSON _name GET "${_j}" roots ${_i} name)
+                string(JSON _ext GET "${_j}" roots ${_i} external-contents)
+                get_filename_component(_base ${_name} NAME)
+                file(REMOVE ${_sh}/${_base})   # (an #include of the glue's file: its own relative paths stay its own)
+                file(WRITE ${_sh}/${_base} "#include \\"${_ext}\\"\\n")
             endforeach()
             list(APPEND _fl "-iquote${_sh}")
         else()
