@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Copyright (C) 2026 Ronald Summers and contributors */
 /* Every core in ../cores, one after the other (chosen as a host applies a preset: LV2 state): it boots, its screen and
- * panel block are published, a MIDI note (and, if that is silent, a key through Notes as keys) makes audio. Prints per
+ * panel block are published, a MIDI note (and, if that is silent, its own channel / notes (alt_note), then a key through
+ * Notes as keys; a generative firmware: that it sounds at all) makes audio. Prints per
  * core its name, button names , the CPU it costs (process CPU time per real time while it plays: the worker thread
  * runs the device clock) and how far the device clock got per real ms. A peak over 1.0 is reported, not failed.
  *   ./test_cores ../fm1player.so [id ...]        exit 1 on a failed check */
@@ -175,6 +176,19 @@ static double kick_and_wait(int watched, int *how)
 }
 static const char *pb_str(int off, int n) { static char s[16][64]; static int k; k = (k + 1) & 15; memcpy(s[k], shm + 32 + 240 * 240 * 3 + off, n); s[k][n] = 0; return s[k]; }
 
+/* firmwares that need more than notes 60 / 64 on channel 1 to sound (README "MIDI channels"): another note / channel
+ * (X0X: channel 1 is its mixer, the 909 is on 10; LOOM-8: a fresh project's T1 (channel 1) is silent, T2 plays), or that
+ * sound without any note (generative: DUB-1, AMB-1 play their piece on their own; there the check is that they sound) */
+static const struct { const char *id; uint8_t st, n1, n2; int generative; } alt_note[] = {
+    {"x0x", 0x99, 36, 38, 0}, {"loom", 0x91, 48, 60, 0}, {"dub", 0, 0, 0, 1}, {"amb", 0, 0, 0, 1}};
+static int alt_of(const char *id)
+{
+    unsigned i;
+    for (i = 0; i < sizeof alt_note / sizeof alt_note[0]; i++)
+        if (!strcmp(alt_note[i].id, id)) return (int)i;
+    return -1;
+}
+
 static const LV2_Descriptor *d;
 static LV2_Handle h;
 static float ctl[NPORT], L[PERIOD], R[PERIOD];
@@ -243,7 +257,7 @@ int main(int argc, char **argv)
     printf("%-14s %-16s %6s %8s %8s %9s  %s\n", "core", "name", "boot", "quiet", "note", "cpu", "buttons");
     for (k = 0; k < nid; k++) {
         double e0, e1, e2 = 0, peak = 0, c0, w0, cpu, ms_rate;
-        int nz, k2, ms0, run, how = 0;
+        int nz, k2, ms0, run, how = 0, a;
         char ppm[128];
         st_id = ids[k];
         ctl[4] = 0;                                               /* Notes as keys off */
@@ -271,8 +285,18 @@ int main(int argc, char **argv)
         midi_add(0x80, 60, 0); midi_add(0x80, 64, 0);
         cpu = (cpu_s() - c0) / (now_s() - w0);
         ms_rate = (fpdbg(1) - ms0) / ((now_s() - w0) * 1000.0);
+        a = alt_of(ids[k]);
         if (e1 > 2 * e0 + 1e-3) how = 1;
-        else {                                                   /* the panel's keys (Notes as keys) */
+        else if (a >= 0 && alt_note[a].st) {                      /* its own channel / notes */
+            play(0.5, 0);
+            e0 = play(0.5, 0);
+            midi_add(alt_note[a].st, alt_note[a].n1, 110); midi_add(alt_note[a].st, alt_note[a].n2, 110);
+            e2 = play(1.0, &peak);
+            midi_add(alt_note[a].st & 0xEF, alt_note[a].n1, 0); midi_add(alt_note[a].st & 0xEF, alt_note[a].n2, 0);
+            play(0.3, 0);
+            if (e2 > 2 * e0 + 1e-3) how = 3;
+        }
+        if (!how) {                                              /* the panel's keys (Notes as keys) */
             play(0.5, 0);
             ctl[4] = 1;
             play(0.2, 0);
@@ -282,10 +306,12 @@ int main(int argc, char **argv)
             midi_add(0x80, 60, 0);
             play(0.3, 0);
             if (e2 > 2 * e0 + 1e-3) how = 2;
+            else if (a >= 0 && alt_note[a].generative && e0 > 1.0) { how = 4; e2 = e0; }
         }
         printf("%-14s %-16s %6d %8.2f %8.2f %8.1f%%  %s %s %s %s %s %s  (device ms per real ms %.2f, %s)\n", ids[k],
-               pb_str(132, 31), nz, e0, how == 2 ? e2 : e1, 100.0 * cpu, pb_str(164, 11), pb_str(176, 11), pb_str(188, 11),
-               pb_str(200, 11), pb_str(212, 11), pb_str(224, 11), ms_rate, how == 1 ? "MIDI note" : how == 2 ? "key" : "silent");
+               pb_str(132, 31), nz, e0, how >= 2 ? e2 : e1, 100.0 * cpu, pb_str(164, 11), pb_str(176, 11), pb_str(188, 11),
+               pb_str(200, 11), pb_str(212, 11), pb_str(224, 11), ms_rate, how == 1 ? "MIDI note" : how == 2 ? "key" : how == 3 ? "its own MIDI channel / notes" :
+               how == 4 ? "generative: sounds without a note" : "silent");
         CHECK(how != 0, "%s: a key press makes audio (peak %.3f)", ids[k], peak);
         if (peak > 1.0)
             printf("  note %s: peaks at %.3f with two notes at Level 0.7 (the firmware's own level)\n", ids[k], peak);
