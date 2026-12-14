@@ -94,13 +94,15 @@ static void fp_push(uint8_t kind, uint8_t a, int32_t v)
 
 /* ------------------------------------------------------------- audio ring --- */
 #define AR 8192u
-#ifndef FM1_BURST_STATS
-#define AR_TARGET 1536u                                  /* frames kept ahead (35 ms) */
-#else                                                    /* (the measuring build: $FM1_AR_TARGET may set it, frames) */
-static uint32_t fp_ar_target = 1536u;
-#define AR_TARGET fp_ar_target
+/* Frames kept ahead: per firmware (fp_ring, set by the worker at each power-on; run() reads it for FP_LAT), from the
+ * burst measurements on the Duet (results 2026-12-13 / -14): what the worst burst under load needed, x 1.5 */
+#define AR_TARGET_DEF 768u                               /* 17.4 ms: FP_LAT 26.3 ms */
+static uint32_t fp_ar_target = AR_TARGET_DEF;            /* (atomic) */
+#define AR_TARGET __atomic_load_n(&fp_ar_target, __ATOMIC_RELAXED)
+#ifdef FM1_BURST_STATS
+static uint32_t fp_ar_force;                             /* (the measuring build: $FM1_AR_TARGET, frames, for every core) */
 #endif
-#define FP_LAT (AR_TARGET + 2u * FM1P_BLOCK + 3u * 45u)    /* device samples from an event to the firmware (42.6 ms) */
+#define FP_LAT (AR_TARGET + 2u * FM1P_BLOCK + 3u * 45u)    /* device samples from an event to the firmware (26.3 ms at 768) */
 static volatile uint32_t fp_late;                        /* commands that reached the firmware after their device ms (the test) */
 static float fp_ar_l[AR], fp_ar_r[AR];
 static uint32_t fp_aw, fp_ar;                            /* worker writes, audio reads */
@@ -519,6 +521,21 @@ static const struct { const char *id; int start; int keeps; int tracks; uint32_t
  * any step that comes 450..950 ms after the last, its scene crossfade, so a finished move is followed by a quiet_ms pause).
  * step_ms is 2 to 3 times the measured limit. boot_ms is the shortest power-on wait that still counted every step (FMini 3000,
  * GR!MM 1500, Vector37 1000, Felucca 500, the rest any), plus about 500 ms. */
+/* The ring per firmware where the default is not enough (frames at 44.1 kHz): ZEN-1's scene redraw takes 10-21 ms in
+ * one frame() at a preset change */
+static const struct { const char *id; uint32_t ring; } fp_ring[] = {{"zen1", 1536u}};
+static uint32_t fp_ring_of(const char *id)
+{
+    unsigned i;
+#ifdef FM1_BURST_STATS
+    if (fp_ar_force)
+        return fp_ar_force;
+#endif
+    for (i = 0; i < sizeof fp_ring / sizeof fp_ring[0]; i++)
+        if (!strcmp(id, fp_ring[i].id))
+            return fp_ring[i].ring;
+    return AR_TARGET_DEF;
+}
 static int fp_core_info(const char *id, int *start, int *tracks, uint32_t *step_ms, uint32_t *quiet_ms, uint32_t *boot_ms)
 {
     unsigned i;
@@ -593,6 +610,7 @@ static int fp_dev_open(fp_dev_t *d, int idx)
         return 0;
     }
     fp_flash_path(fp_core_id[idx], d->flash_path, sizeof d->flash_path);
+    __atomic_store_n(&fp_ar_target, fp_ring_of(fp_core_id[idx]), __ATOMIC_RELAXED);
     d->keeps_patch = fp_core_info(fp_core_id[idx], &d->preset_at, &d->tracks, &d->step_ms, &d->quiet_ms, &d->boot_ms);
     d->hold = -1;
     d->preset_next = d->boot_ms;
@@ -1511,9 +1529,8 @@ static LV2_Handle fp_instantiate(const LV2_Descriptor *d, double rate, const cha
     {
         const char *e = getenv("FM1_AR_TARGET");
         if (e && atoi(e) >= FM1P_BLOCK && atoi(e) <= (int)(AR - 4u * FM1P_BLOCK))
-            fp_ar_target = (uint32_t)atoi(e);
+            fp_ar_force = (uint32_t)atoi(e);
         memset(&fp_bs, 0, sizeof fp_bs);
-        fp_bs.ar_target = fp_ar_target;
         e = getenv("FM1_BURST_PERIOD_US");
         fp_bs.period_us = e && atof(e) >= 100.0 ? atof(e) : 256.0 * 1e6 / 48000.0;
         fp_bs.min_fill = fp_bs.min_fill_primed = ~0u;
@@ -1846,6 +1863,7 @@ LV2_SYMBOL_EXPORT int fm1player_debug(int what)
 LV2_SYMBOL_EXPORT void fm1player_burst(fm1burst_t *out, int reset)
 {
     *out = fp_bs;
+    out->ar_target = AR_TARGET;
     if (reset) {
         fp_bs.min_fill = fp_bs.min_fill_primed = ~0u;
         fp_bs.underruns = fp_bs.underruns_primed = 0;
