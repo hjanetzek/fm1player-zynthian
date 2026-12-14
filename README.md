@@ -212,6 +212,43 @@ Only Skiff handles Song Position: after a jump in the song the others continue f
 beginning lines them up again. The plugin sets no setting where it could only be reached by navigating the panel (Mutable
 Dreams, FMini and the Felucca forks) or not at all through MIDI (CoralFlower, ChoralRoot).
 
+### MIDI channels
+
+MIDI reaches the firmware with its channels unchanged, as from a computer over USB (with Notes as keys on, notes press
+the panel's keys whatever their channel). Which channel plays which track (from the sources at the pinned commits):
+
+| firmware | tracks / parts | channel -> track (default) | setting on the unit |
+|---|---|---|---|
+| ChoralRoot | 2: Chord, Bass | 1 Chord, 2 Bass (notes play the sound, no chords built); others ignored | Options > MIDI Perform, MIDI Bass (Off, 1-16); MIDI Keys (notes press the unit's keys), MIDI Roots (chord roots), both Off by default; kept |
+| CoralFlower | 1 (keys); 2 in Direct | every channel presses the unit's keys (folded into F3..G5) | GLO > MIDI > NOTES IN = FM-1 keys / Roots / Direct, IN CH = All / 1-16; Direct: GLO > Channels > CHORD CH (1), BASS CH (2); kept |
+| Felucca | 4 | 1-4 -> T1-T4, 5-16 ignored | MENU (hold HOME) > MIDI > MIDI IN = CH1-4 / SEL / CH5-8 / CH9-12 / CH13-16 / TRACK (T1-T4 CHANNEL: 1-16, OMNI, OFF); saved with the project |
+| FMini | 1 | every channel | GLO > GLOBAL > MIDI SETTINGS > MIDI CHANNEL = ALL / 1-16; MIDI IN must stay USB or ALL; kept |
+| GR!MM | 4 (6 voices) | 1-4 -> T1-T4, 5-16 ignored; only notes and CCs | hold HOME > SYSTEM > MIDI CHANNEL = 1-4 .. 13-16, ALL > SEL, CH n > SEL; kept |
+| Frodhes | 1 | every channel | GLO (3 times) > MIDI > CHANNEL = ALL / 1-16; kept |
+| GHOULBOX | 4 | 1-4 -> T1-T4, 5-16 ignored | MENU (hold HOME) > MIDI > MIDI IN = CH1-4 / SEL / CH5-8 / CH9-12 / CH13-16; saved with the project |
+| JIANT FM | 6 | 1-6 -> T1-T6, 7-16 ignored; but program change on 16 picks the song section (0-3) / project (16-23) | GLO > SYSTEM > ROUTE = CH1-6 / SEL; saved with the project |
+| Mini-Tone | 6 | 1-6 -> T1-T6, 7-16 ignored | MENU (hold HOME) > MIDI > MIDI IN = CH1-6 / SEL / CH5-10 / CH9-14 / CH13-16 (T1-T4 only); saved with the project |
+| OberVave | 4: A-D | every channel plays the selected track (OMNI) | GLO > GLOBAL > MIDI CH = OMNI / n: n plays the selected track (its program change track A), n+1..n+3 tracks B-D; kept |
+| Skiff | 6 | 1-6 -> T1-T6, 7-16 ignored | MENU (hold HOME) > MIDI: MIDI IN = CH1-6 / SEL, T1-T6 CHANNEL (OFF, 1-16, EXT), AUTO CHANNEL (plays the selected track), REMOTE (CCs press buttons, turn knobs); kept |
+| Echofield | 1 | every channel | GLO > SYSTEM > MIDI CH = OMNI / 1-16; kept |
+| Mighty Arp | 1 | every channel | GLO (GLOBAL) > MIDI CH = ALL / 1-16; kept after SAVE |
+| Mutable Dreams | 6 (4 with the Lo-Fi kit, on T4's channel) | 1-6 -> T1-T6, 7-16 ignored; CC 16-19 / 48-51 on 16 drive the macros | GLO > MIDI: SELECT picks the track, K3 MIDI IN = OFF / CH 1-16 (tracks on one channel play together), K4 CH16 MACROS; kept after Stop + SAVE |
+| Vector37, ZEN-1 | 1 | every channel | none (Vector37's MIDI IN setting is SMK-37 only) |
+
+SEL (and OberVave's OMNI) plays the selected track from every channel. DRUM tracks (Felucca, GHOULBOX, JIANT FM,
+Mini-Tone, Skiff) take the GM drum notes on their channel (36 kick, 38 snare, 39 clap, 42 / 46 hats; notes outside
+35..81 fold into 36..47, JIANT FM plays variations there); Mutable Dreams' Lo-Fi kit has its 8 pads on 36, 38, 42, 45,
+37, 46, 39, 51.
+
+On Zynthian (the help page has the same as recipes):
+
+- **One track from a chain**: the chain's MIDI Controllers page, **Engine channel** = the track's channel (zynthian-ui
+  with the Engine channel controller, `docs/engine-midi-channel.md` there). Each FM1Player chain is a unit of its own.
+- **All tracks from one chain**: the chain on ALL MIDI channels; a keyboard, external sequencer or zynseq on the track
+  channels plays the tracks.
+- **Pad patterns per track**: an ALL chain has no pad column; add an empty MIDI chain per track channel, its MIDI output
+  routed nowhere (else the notes double), and put the patterns in their columns. Each uses one of the 16 MIDI chains.
+
 ### Latency
 
 The `latency` port (Latency: Safe / Low, default Safe; a selector on Zynthian's pages, kept in snapshots) chooses who runs

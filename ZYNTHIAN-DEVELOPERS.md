@@ -66,6 +66,10 @@ in each release, `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
   chains follow zynseq's tempo and play state without any zynthian change (zynmidirouter drops F8, and `zynseq:clock` is
   only routed to MIDI outputs). For Felucca the plugin sets its CLK = USB through its editor SysEx (FMini 2.6.0 keeps its own MIDI CLOCK setting, which overrides it). Which
   firmware follows what, and what the user sets by hand: README.md, "Clock".
+- MIDI channels pass through unchanged. Multitimbral by channel: Felucca, GR!MM, GHOULBOX (4 tracks on 1-4), JIANT FM,
+  Mini-Tone, Skiff, Mutable Dreams (6 on 1-6), ChoralRoot (Chord / Bass on 1 / 2); OberVave's 4 tracks take the selected
+  track from every channel by default; the rest play on every channel. The table and how to play the tracks from zynthian chains (Engine channel, a chain on ALL,
+  empty MIDI chains for pad columns): README.md, "MIDI channels".
 
 ## Licensing, for an image
 

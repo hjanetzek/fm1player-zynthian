@@ -84,6 +84,60 @@ continue play and stop the looper</td><td>by hand, once: Options &gt; MIDI Clock
 <p>Only Skiff uses Song Position: after a jump in the song the others play on from where they were. Stop and
 start from the beginning lines them up again.</p>
 
+<h2>MIDI channels and tracks</h2>
+<p>The plugin passes the MIDI channels on unchanged, as a computer sends them to the unit over USB (with <b>Notes as
+keys</b> on, the notes press the panel's keys instead, whatever their channel: they play what the keys play). What a
+channel plays is the firmware's choice:</p>
+<table border="1" cellpadding="3">
+<tr><th>Firmware</th><th>Tracks / parts</th><th>Channel &rarr; track (default)</th><th>Setting on the unit</th></tr>
+<tr><td>ChoralRoot</td><td>2: Chord, Bass</td><td>1 Chord, 2 Bass (the notes play the sound, no chords built);
+other channels ignored</td><td>Options &gt; MIDI Perform, MIDI Bass (Off, 1-16); MIDI Keys: a channel whose notes press
+the unit's keys (chords); MIDI Roots: chord roots (both Off by default; kept)</td></tr>
+<tr><td>CoralFlower</td><td>1 (keys), 2 in Direct</td><td>every channel presses the unit's keys (chords; notes folded
+into F3..G5)</td><td>GLO &gt; MIDI &gt; NOTES IN = FM-1 keys / Roots / Direct, IN CH = All / 1-16; Direct: GLO &gt;
+Channels &gt; CHORD CH (1), BASS CH (2) (kept)</td></tr>
+<tr><td>Felucca</td><td>4</td><td>1-4 &rarr; T1-T4; 5-16 ignored</td><td>hold HOME (MENU) &gt; MIDI &gt; MIDI IN =
+CH1-4 / SEL / CH5-8 / CH9-12 / CH13-16 / TRACK (then T1-T4 CHANNEL: 1-16, OMNI, OFF); saved with the project</td></tr>
+<tr><td>FMini</td><td>1</td><td>every channel</td><td>GLO &gt; GLOBAL &gt; MIDI SETTINGS &gt; MIDI CHANNEL = ALL /
+1-16; MIDI IN must be USB or ALL (kept)</td></tr>
+<tr><td>GR!MM</td><td>4 (6 voices)</td><td>1-4 &rarr; T1-T4; 5-16 ignored (notes and CCs only)</td><td>hold HOME &gt;
+SYSTEM &gt; MIDI CHANNEL = 1-4 .. 13-16, ALL &gt; SEL, CH n &gt; SEL (kept)</td></tr>
+<tr><td>Frodhes</td><td>1</td><td>every channel</td><td>GLO (3 times) &gt; MIDI &gt; CHANNEL = ALL / 1-16 (kept)</td></tr>
+<tr><td>GHOULBOX</td><td>4</td><td>1-4 &rarr; T1-T4; 5-16 ignored</td><td>hold HOME (MENU) &gt; MIDI &gt; MIDI IN =
+CH1-4 / SEL / CH5-8 / CH9-12 / CH13-16; saved with the project</td></tr>
+<tr><td>JIANT FM</td><td>6</td><td>1-6 &rarr; T1-T6; 7-16 ignored, but program change on 16 picks the song section
+(0-3) or project (16-23)</td><td>GLO &gt; SYSTEM &gt; ROUTE = CH1-6 / SEL; saved with the project</td></tr>
+<tr><td>Mini-Tone</td><td>6</td><td>1-6 &rarr; T1-T6; 7-16 ignored</td><td>hold HOME (MENU) &gt; MIDI &gt; MIDI IN =
+CH1-6 / SEL / CH5-10 / CH9-14 / CH13-16 (T1-T4 only); saved with the project</td></tr>
+<tr><td>OberVave</td><td>4: A-D</td><td>every channel plays the selected track</td><td>GLO &gt; GLOBAL &gt; MIDI CH =
+OMNI / n: channel n plays the selected track, n+1..n+3 tracks B-D (kept)</td></tr>
+<tr><td>Skiff</td><td>6</td><td>1-6 &rarr; T1-T6; 7-16 ignored</td><td>hold HOME (MENU) &gt; MIDI: MIDI IN = CH1-6 /
+SEL; T1-T6 CHANNEL (OFF, 1-16, EXT); AUTO CHANNEL: a channel for the selected track; REMOTE: a channel whose CCs
+press the buttons (kept)</td></tr>
+<tr><td>Echofield</td><td>1</td><td>every channel</td><td>GLO &gt; SYSTEM &gt; MIDI CH = OMNI / 1-16 (kept)</td></tr>
+<tr><td>Mighty Arp</td><td>1</td><td>every channel</td><td>GLO (GLOBAL) &gt; MIDI CH = ALL / 1-16 (kept after
+SAVE)</td></tr>
+<tr><td>Mutable Dreams</td><td>6 (4 with the Lo-Fi kit, on T4's channel)</td><td>1-6 &rarr; T1-T6; 7-16 ignored;
+CC 16-19 / 48-51 on 16 are the macros</td><td>GLO &gt; MIDI: SELECT picks the track, K3 MIDI IN = OFF / CH 1-16
+(several tracks on one channel play together); K4 CH16 MACROS; kept after Stop + SAVE</td></tr>
+<tr><td>Vector37, ZEN-1</td><td>1</td><td>every channel</td><td>none</td></tr>
+</table>
+<p><b>SEL</b> (and OberVave's OMNI): every channel plays the selected track. <b>Drums</b>: a DRUM track (Felucca,
+GHOULBOX, JIANT FM, Mini-Tone, Skiff) plays the General MIDI drum notes on its own channel (36 kick, 38 snare, 39
+clap, 42 / 46 closed / open hat; notes outside 35..81 fold into 36..47, on JIANT FM they play variations); the Lo-Fi
+kit of Mutable Dreams plays its 8 pads on 36, 38, 42, 45, 37, 46, 39, 51.</p>
+<p>In zynthian:</p>
+<ul>
+<li><b>One track from a chain</b>: on the chain's <b>MIDI Controllers</b> page set <b>Engine channel</b> to the
+track's channel (Skiff's track 3: 3). The chain keeps its own channel for the keyboard and its pads. (Each FM1Player
+chain is a unit of its own: for several tracks of one unit use the next recipe.)</li>
+<li><b>All tracks from one chain</b>: put the chain on <b>ALL</b> MIDI channels (Engine channel has no effect there).
+A keyboard, an external sequencer or zynseq sending on channels 1..6 then plays tracks 1..6.</li>
+<li><b>Pad patterns per track</b>: a chain on ALL has no pad column. Add an empty MIDI chain on each track's channel
+(no processor, its MIDI output not routed anywhere, else the notes come twice): their pad columns hold the patterns,
+and the FM1Player chain on ALL plays them on the tracks. Each takes one of zynthian's 16 MIDI chains.</li>
+</ul>
+
 <h2>Latency</h2>
 <p>The <b>Latency</b> control (on zynthian's controller pages) chooses who runs the firmware:</p>
 <ul>
