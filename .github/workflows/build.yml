@@ -1,4 +1,6 @@
-# FM1Player - build the LV2 bundle, with the nine firmware cores, for x86_64 and arm64 (zynthian) on every change.
+# FM1Player - build the LV2 bundle, with the firmware cores, for x86_64 and arm64 (zynthian) on every change.
+# These are public builds: FM1_GATED=0 leaves out the gated firmwares (licence not settled: README "Gated firmwares",
+# sh build.sh --gated), so the artifacts, releases and the zynthian package hold only the others.
 #
 # - Each push / pull request: build.sh on native runners, inside Debian trixie (zynthian OS base: same glibc and
 #   libraries as the device), then the host test (test/harness.c). The bundles are kept as workflow artifacts.
@@ -52,7 +54,9 @@ jobs:
         run: |
           v="$(cat VERSION)"
           test "$GITHUB_REF_NAME" = "v$v" || { echo "tag $GITHUB_REF_NAME doesn't match the plugin version v$v (VERSION)"; exit 1; }
-      - name: Build (all firmwares)
+      - name: Build (all firmwares but the gated ones)
+        env:
+          FM1_GATED: 0
         run: sh build.sh
       - name: Host test
         run: make test
@@ -66,7 +70,11 @@ jobs:
           done
           grep -qE "zyngui(:|#)widget" "$b/manifest.ttl" || { echo "zyngui:widget not declared"; exit 1; }
           n=$(ls "$b"/cores/*.fm1core | wc -l)
-          test "$n" -eq "$(sh build.sh --list | wc -w)" || { echo "$n cores built, expected $(sh build.sh --list | wc -w)"; exit 1; }
+          want=$(FM1_GATED=0 sh build.sh --list | wc -w)
+          test "$n" -eq "$want" || { echo "$n cores built, expected $want"; exit 1; }
+          for g in $(sh build.sh --gated); do
+            test ! -e "$b/cores/$g.fm1core" || { echo "the gated $g is in the bundle"; exit 1; }
+          done
       - name: Firmware sources
         run: |
           if [ "${{ matrix.arch }}" = x86_64 ]; then
@@ -76,6 +84,13 @@ jobs:
             sh tools/firmware_sources.sh "build/$PLUGIN.lv2/SOURCES.txt"
           fi
           cat "build/$PLUGIN.lv2/SOURCES.txt"
+          # only the built trees: none of the gated firmwares' (SOURCES.txt, the tarball)
+          g=" $(sh build.sh --gated) "
+          for p in $(awk -v g="$g" '/^#/ || NF < 4 { next } index(g, " " $1 " ") { print $2 }' firmware-sources.txt); do
+            ! grep -q "^$p " "build/$PLUGIN.lv2/SOURCES.txt" || { echo "SOURCES.txt lists the gated tree $p"; exit 1; }
+            [ "${{ matrix.arch }}" != x86_64 ] || ! tar -tJf "$SOURCES" | grep -q "^$p/" \
+              || { echo "$SOURCES holds the gated tree $p"; exit 1; }
+          done
       - name: Package
         run: tar -C build -czf "$PLUGIN-lv2-${{ matrix.arch }}.tar.gz" "$PLUGIN.lv2"
       - uses: actions/upload-artifact@v4
