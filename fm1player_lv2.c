@@ -59,7 +59,7 @@ enum {
     C_HOLD0,                                            /* 14 momentary buttons: held while 1 */
     C_KEY0 = C_HOLD0 + FM1P_NB,                         /* 27 keys: 0 up, 1..127 held with that velocity */
     C_CLOCK = C_KEY0 + FM1P_NKEY,                       /* the MIDI clock the firmware gets: CLK_* */
-    C_LATENCY,                                          /* who runs the core: LAT_SAFE the worker (a 35 ms ring), LAT_LOW run() */
+    C_LATENCY,                                          /* who runs the core: LAT_SAFE the worker (a ring of 17 / 35 ms), LAT_LOW run() */
     FP_NPORT
 };
 enum { CLK_OFF, CLK_TRANSPORT, CLK_MIDI };              /* the Clock port: none / made from the host's transport / the MIDI input's */
@@ -1146,14 +1146,19 @@ static void fp_sleep_ms(void)
 /* The worker is created by activate() on the host's thread (jalv: its main thread, SCHED_OTHER nice 0). Unaided, the
  * scheduler puts it on whatever CPU is free: on big.LITTLE boards (the Duet's MT8183) often a little core, at a low
  * clock, preempted by the UI; its 1 ms sleeps woke up to 5.5 ms late. That, more than the firmwares' own work, set how
- * far the ring was drawn down. What it gets (FM1_WORKER_SCHED, else the default below), each step degrading to the
- * next when the system refuses it:
+ * far the ring was drawn down. What it gets (FM1_WORKER_SCHED=fifo|uclamp|nice|other, else uclamp), each step
+ * degrading to the next when the system refuses it:
  *   fifo    SCHED_FIFO below the host's audio thread (run()'s policy is read at its first call; at most FP_WORKER_FIFO,
  *           audio priority - 1), so it never delays the audio but runs before every ordinary thread; RT tasks also
  *           get the big cores and the top clock (uclamp min 1024 for RT by default). Not when run() isn't RT.
  *   uclamp  SCHED_OTHER with sched_setattr's util_min = 1024: the scheduler places it on a big core at a high clock
+ *           (no privilege needed; a kernel without uclamp refuses it)
  *   nice    SCHED_OTHER at nice -10 (needs RLIMIT_NICE; jalv in zynthian: 39 allowed)
- *   other   as created */
+ *   other   as created
+ * Measured on the Duet (results 2026-12-14): uclamp halved the worker's CPU time (GR!MM 32 -> 15 %, ZEN-1 42 -> 15 %)
+ * and ZEN-1's worst preset burst (30 -> 8.5 ms); fifo did the same and also cut the late wake-ups (2.6-3 -> 0.8 ms),
+ * but runs before everything that isn't RT, with no RT throttling on some kernels: uclamp is the default, fifo opt-in;
+ * nice -10 alone changed nothing measurable. */
 #define FP_WORKER_FIFO 10
 enum { WS_OTHER, WS_NICE, WS_UCLAMP, WS_FIFO };
 static const char *const fp_ws_name[] = {"other", "nice", "uclamp", "fifo"};
@@ -1177,7 +1182,7 @@ static int fp_ws_want(void)
     for (i = 0; e && i < 4; i++)
         if (!strcmp(e, fp_ws_name[i]))
             return i;
-    return WS_FIFO;
+    return WS_UCLAMP;
 }
 /* once run() was called (the audio's policy known; or 2 s after the worker's start: a host that doesn't run us yet);
  * returns 1 when done */
