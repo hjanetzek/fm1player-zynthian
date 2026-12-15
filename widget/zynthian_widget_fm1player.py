@@ -264,6 +264,9 @@ if _ok:
         # that page's controllers is shown; the arrows themselves are handled below)
         nav = zw.Nav(updown="view", leftright="group", keep_group=("fw",))
         margin = 2
+        # the whole width for the panel: zynthian hides its controller column while it is shown (uniwidgets
+        # API 0.7, zynthian's SIDEBAR; older ones keep the column, the panel letterboxes into the rest)
+        sidebar = False
         PAGES_MAX = 22
         view = zw.state(0, count=2 + PAGES_MAX)   # 0 DEVICE, 1 SCREEN, 2 + k the PARAMS page k (p_* ports)
         labels = zw.state(0)                # moves when the params block's names changed (a rebuild)

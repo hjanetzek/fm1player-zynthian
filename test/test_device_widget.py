@@ -334,3 +334,12 @@ def test_zynthians_page_pick_shows_its_params_page(felucca):
     # the tabs: DEVICE, SCREEN, then the pages, bound to the view
     tb = next(n for n in rt.nodes if n.kind == "tabbar")
     assert tb.props["tabs"][:3] == ["DEV", "SCRN", "PART"] and rt.states[tb.id]["cur"] == w.view
+
+
+def test_no_controller_column():
+    """The panel asks zynthian for the whole width (uniwidgets API 0.7 sidebar; older ones ignore it)"""
+    assert W.FM1Player.sidebar is False
+    if tuple(zw.API) >= (0, 7):
+        from uniwidgets.tk import make_class
+        with T.tk_standin():
+            assert make_class(W.FM1Player).SIDEBAR is False
