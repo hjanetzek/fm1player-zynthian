@@ -7,8 +7,9 @@
  * its LEDs from a fixed pattern (led[col][line] = 1 + 4 col + line, PLAY green 77) through a keymap of its own, so a test
  * can check the plugin's panel block. Its buttons are wired in reverse (btn_id[label] = 13 - label). For test_latency.c it
  * checks the device clock: /tmp/kb/tick.log gets a line "ms thread" each time another thread ticks it, and "BAD ms want"
- * when a tick is not the one after the last (a double tick or a gap). */
+ * when a tick is not the one after the last (a double tick or a gap). For test_ring.c: a steady tone ($FM1_MOCK_TONE). */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
 #include "fm1core.h"
@@ -93,7 +94,23 @@ static const fm1param_t mparams[3] = {
 static uint32_t m_epoch(void) { return 1; }
 static int32_t m_knob(int role) { return role == FM1P_E_K1 ? 0 : role == FM1P_E_K2 ? 2 : -1; }
 static void m_nop(void) {}
-static void m_audio(int16_t *s, uint32_t n) { memset(s, 0, n * 4u); }
+/* silence, or with $FM1_MOCK_TONE set (test_ring.c) a steady 441 Hz triangle that never hits 0: a gap shows as zeros */
+static void m_audio(int16_t *s, uint32_t n)
+{
+    static int tone = -1;
+    static uint32_t ph;
+    uint32_t i;
+    if (tone < 0)
+        tone = getenv("FM1_MOCK_TONE") != 0;
+    if (!tone) {
+        memset(s, 0, n * 4u);
+        return;
+    }
+    for (i = 0; i < n; i++, ph = (ph + 1u) % 100u) {
+        int v = ph < 50u ? -7840 + 320 * (int)ph : 7840 - 320 * (int)(ph - 50u);   /* +-160 .. +-7840, never 0 */
+        s[2 * i] = s[2 * i + 1] = (int16_t)v;
+    }
+}
 static int m_midi_in(uint32_t p)
 {
     static FILE *f;
