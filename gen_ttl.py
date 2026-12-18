@@ -21,6 +21,8 @@ HEAD = """@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
 @prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix rdf:   <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n@prefix state: <http://lv2plug.in/ns/ext/state#> .\n@prefix pprops: <http://lv2plug.in/ns/ext/port-props#> .\n@prefix urid:  <http://lv2plug.in/ns/ext/urid#> .
 @prefix pg:    <http://lv2plug.in/ns/ext/port-groups#> .
+@prefix opts:  <http://lv2plug.in/ns/ext/options#> .
+@prefix bufsz: <http://lv2plug.in/ns/ext/buf-size#> .
 %s
 <%s>
     a lv2:Plugin , lv2:InstrumentPlugin ;
@@ -31,7 +33,8 @@ HEAD = """@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
     rdfs:comment "%s" ;
     lv2:requiredFeature urid:map ;
     lv2:extensionData state:interface ;
-    lv2:optionalFeature lv2:hardRTCapable ;
+    lv2:optionalFeature lv2:hardRTCapable , opts:options ;
+    opts:supportedOption bufsz:nominalBlockLength , bufsz:maxBlockLength ;
     lv2:port [
         a lv2:InputPort , atom:AtomPort ;
         atom:bufferType atom:Sequence ;
@@ -72,7 +75,8 @@ ports.append(("clock", "Clock", "1", "0", "2", "lv2:portProperty lv2:integer , l
               "        lv2:scalePoint [ rdfs:label \"Off\" ; rdf:value 0 ] , [ rdfs:label \"Transport\" ; rdf:value 1 ] ,\n"
               "            [ rdfs:label \"MIDI in\" ; rdf:value 2 ] ;"))
 # Latency (fm1player_lv2.c C_LATENCY): who runs the firmware. Safe (default): a worker thread, 17 ms ahead in a ring (ZEN-1
-#   35 ms), events reach the firmware 26.3 ms after they were played (ZEN-1 42.6 ms); Low: the audio thread itself, the device ms each period takes, events
+#   35 ms), events reach the firmware 26.3 ms after they were played (ZEN-1 42.6 ms; at a period of 256, a larger period
+#   adds its excess); Low: the audio thread itself, the device ms each period takes, events
 #   7.8 ms after (a firmware whose worst period does not fit the audio cycle is heard as xruns: see the README's table)
 ports.append(("latency", "Latency", "0", "0", "1", "lv2:portProperty lv2:integer , lv2:enumeration ;\n"
               "        lv2:scalePoint [ rdfs:label \"Safe\" ; rdf:value 0 ] , [ rdfs:label \"Low\" ; rdf:value 1 ] ;"))

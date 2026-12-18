@@ -230,7 +230,7 @@ Several buttons and keys changed in the same audio period reach the firmware but
 keeps its order.
 
 **Timing**: notes, knobs and buttons reach the firmware a fixed 26.3 ms after the frame they came at (ZEN-1: 42.6 ms;
-Latency Low: 7.8 ms), to 1 ms (the device clock's tick), on top of the host's period.
+Latency Low: 7.8 ms; Safe at a host period of 256 frames, more at a larger one: see Latency), to 1 ms (the device clock's tick), on top of the host's period.
 
 **Felucca with its parameters** (`FM1Player Felucca`, `urn:fm1player:felucca`): Felucca alone, its banks and presets as
 in FM1Player, and its parameters as controls on Zynthian's pages: Part (which of the four parts the others show), Level,
@@ -338,7 +338,11 @@ the firmware:
 
 - **Safe**: a worker thread runs it about 17 ms ahead of the audio (ZEN-1: 35 ms), in a ring that absorbs the firmware's
   bursts (a screen redraw can take several ms of one device ms). What you play reaches the firmware a fixed 26.3 ms later
-  (ZEN-1: 42.6 ms). The worker asks the scheduler for a fast CPU (uclamp: a big core at a high clock; else nice -10;
+  (ZEN-1: 42.6 ms). These are at a host period of 256 frames at 48 kHz (the Duet's, where the ring was measured); a
+  larger period adds its excess to the ring and the latency, as the ring must cover one period more: at 1024 frames
+  (48 kHz) 33.4 ms ahead, 42.3 ms (ZEN-1 50.8 / 59.7 ms); at 2048 54.7 / 63.6 ms. The period comes from the host's
+  buf-size options and the largest period `run()` sees (it grows at once; it shrinks at the next firmware power-on).
+  The worker asks the scheduler for a fast CPU (uclamp: a big core at a high clock; else nice -10;
   `FM1_WORKER_SCHED=fifo` makes it SCHED_FIFO just below the audio thread).
 - **Low**: the audio thread runs it, each period the device milliseconds that fall due (as FM1VST's own engine does).
   What you play reaches the firmware 7.8 ms later, still at its exact place in the period, so the Clock keeps its timing.
@@ -359,7 +363,7 @@ Melodee, SLOOP, X0X and LOOM-8 run the unit's second CPU core on the same thread
 - Zynthian's controllers are the fixed ports above; FM1VST's per-firmware parameter maps (named, absolute values) are not exposed.
 - A firmware may legitimately show an empty screen (ChoralRoot's chord view with nothing held is black).
 - Latency Safe: the audio ring keeps about 17 ms ahead (ZEN-1 35 ms); events reach the firmware a fixed 26.3 ms late
-  (ZEN-1 42.6 ms; Low: 7.8 ms, see Latency). Not reported as plugin latency.
+  (ZEN-1 42.6 ms; Low: 7.8 ms, see Latency), at a host period of 256 frames; a larger period adds its excess. Not reported as plugin latency.
 - The firmware's MIDI output (what the unit sends to a computer) is not forwarded.
 - Every core is built from FM1VST's recipes and glue, as FM1VST's own plugin runs them (Vector37's author calls its FM-1
   mode experimental). Mutable Dreams' Bluetooth is not available, nor are its or LOOM-8's extra output channels

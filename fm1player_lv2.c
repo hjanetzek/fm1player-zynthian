@@ -37,6 +37,8 @@
 #include <lv2/midi/midi.h>
 #include <lv2/time/time.h>
 #include <lv2/state/state.h>
+#include <lv2/options/options.h>
+#include <lv2/buf-size/buf-size.h>
 #include "fm1core.h"
 #ifdef FM1_BURST_STATS
 #include "fm1burst.h"
@@ -59,7 +61,7 @@ enum {
     C_HOLD0,                                            /* 14 momentary buttons: held while 1 */
     C_KEY0 = C_HOLD0 + FM1P_NB,                         /* 27 keys: 0 up, 1..127 held with that velocity */
     C_CLOCK = C_KEY0 + FM1P_NKEY,                       /* the MIDI clock the firmware gets: CLK_* */
-    C_LATENCY,                                          /* who runs the core: LAT_SAFE the worker (a ring of 17 / 35 ms), LAT_LOW run() */
+    C_LATENCY,                                          /* who runs the core: LAT_SAFE the worker (a ring of 17 / 35 ms at quantum 256, see AR_TARGET), LAT_LOW run() */
     FP_NPORT
 };
 enum { CLK_OFF, CLK_TRANSPORT, CLK_MIDI };              /* the Clock port: none / made from the host's transport / the MIDI input's */
@@ -96,16 +98,35 @@ static void fp_push(uint8_t kind, uint8_t a, int32_t v)
 }
 
 /* ------------------------------------------------------------- audio ring --- */
-#define AR 8192u
-/* Frames kept ahead: per firmware (fp_ring, set by the worker at each power-on; run() reads it for FP_LAT), from the
- * burst measurements on the Duet (results 2026-12-13 / -14): what the worst burst under load needed, x 1.5 */
-#define AR_TARGET_DEF 768u                               /* 17.4 ms: FP_LAT 26.3 ms */
-static uint32_t fp_ar_target = AR_TARGET_DEF;            /* (atomic) */
-#define AR_TARGET __atomic_load_n(&fp_ar_target, __ATOMIC_RELAXED)
+#define AR 16384u                                        /* the ring's capacity: a power of two (the indices wrap) */
+/* Frames kept ahead (AR_TARGET): the firmware's base plus the host period's excess over the Duet's.
+ * The base is per firmware (fp_ring, set by the worker at each power-on), from the burst measurements on the Duet at
+ * quantum 256 / 48 kHz (results 2026-12-13 / -14): the worst drawdown under load x 1.5. That drawdown was one period
+ * (run() takes a period at once) plus the worker's wake-up latency and bursts, which are wall time, not periods. So a
+ * larger period needs the base plus what the period has over the Duet's 256 frames (FP_DUET_P device frames), to keep
+ * the same margin for the worker: at quantum 1024 / 48 kHz 768 + 705 = 1473 frames (33.4 ms).
+ * The period (fp_period, device frames): the host's buf-size options at instantiate (nominalBlockLength, else a
+ * maxBlockLength of at most FP_OPT_MAXP), and the largest n run() was called with, which grows it at once (PipeWire's
+ * quantum can change at runtime, hosts may give no options). It shrinks at the next power-on, to the last period seen. */
+#define AR_TARGET_DEF 768u                               /* 17.4 ms: FP_LAT 26.3 ms (at the Duet's period) */
+#define FP_DUET_P 236u                                   /* the Duet's period the table was measured at: 256 frames at 48 kHz */
+#define FP_OPT_MAXP 2048u                                /* a maxBlockLength above this is a bound, not the period: ignored */
+#define AR_TARGET_MAX (AR - 4u * FM1P_BLOCK)
+static uint32_t fp_ar_base = AR_TARGET_DEF;              /* (atomic) the firmware's, at the Duet's period */
+static uint32_t fp_period = FP_DUET_P;                   /* (atomic; run() writes it, instantiate sets it) */
+static uint32_t fp_period_opt;                           /* the period the options gave (device frames, 0: none) */
+static int fp_period_reset;                              /* (atomic) power-on: run() sets fp_period to its own next */
+static uint32_t fp_ar_target_of(uint32_t base, uint32_t period)
+{
+    uint32_t t = base + (period > FP_DUET_P ? period - FP_DUET_P : 0u);
+    return t < AR_TARGET_MAX ? t : AR_TARGET_MAX;
+}
+#define AR_TARGET fp_ar_target_of(__atomic_load_n(&fp_ar_base, __ATOMIC_RELAXED), __atomic_load_n(&fp_period, __ATOMIC_RELAXED))
 #ifdef FM1_BURST_STATS
 static uint32_t fp_ar_force;                             /* (the measuring build: $FM1_AR_TARGET, frames, for every core) */
 #endif
-#define FP_LAT (AR_TARGET + 2u * FM1P_BLOCK + 3u * 45u)    /* device samples from an event to the firmware (26.3 ms at 768) */
+#define FP_LAT (AR_TARGET + 2u * FM1P_BLOCK + 3u * 45u)    /* device samples from an event to the firmware (26.3 ms at 768,
+                                                          * 42.3 ms at quantum 1024 / 48 kHz) */
 static volatile uint32_t fp_late;                        /* commands that reached the firmware after their device ms (the test) */
 static float fp_ar_l[AR], fp_ar_r[AR];
 static uint32_t fp_aw, fp_ar;                            /* worker writes, audio reads */
@@ -614,7 +635,8 @@ static int fp_dev_open(fp_dev_t *d, int idx)
         return 0;
     }
     fp_flash_path(fp_core_id[idx], d->flash_path, sizeof d->flash_path);
-    __atomic_store_n(&fp_ar_target, fp_ring_of(fp_core_id[idx]), __ATOMIC_RELAXED);
+    __atomic_store_n(&fp_ar_base, fp_ring_of(fp_core_id[idx]), __ATOMIC_RELAXED);
+    __atomic_store_n(&fp_period_reset, 1, __ATOMIC_RELEASE);   /* (a smaller period than the largest: from now on) */
     d->keeps_patch = fp_core_info(fp_core_id[idx], &d->preset_at, &d->tracks, &d->step_ms, &d->quiet_ms, &d->boot_ms);
     d->hold = -1;
     d->preset_next = d->boot_ms;
@@ -1345,6 +1367,13 @@ typedef struct {
     char bundle[600];
 } fp_t;
 
+/* n host frames in device frames (44.1 kHz), at most half the ring */
+static uint32_t fp_dev_frames(const fp_t *z, uint32_t n)
+{
+    double p = ceil((double)n * z->ratio);
+    return p < (double)(AR / 2u) ? (uint32_t)p : AR / 2u;
+}
+
 static void fp_pull(float *l, float *r)
 {
     uint32_t rd = __atomic_load_n(&fp_ar, __ATOMIC_RELAXED), wr = __atomic_load_n(&fp_aw, __ATOMIC_ACQUIRE);
@@ -1591,6 +1620,7 @@ static void fp_midi(fp_t *z, const uint8_t *m, uint32_t sz)
 
 static LV2_Handle fp_instantiate(const LV2_Descriptor *d, double rate, const char *bundle, const LV2_Feature *const *f)
 {
+    const LV2_Options_Option *opts = 0;
     fp_t *z;
     int i;
     if (fp_instances) {
@@ -1603,6 +1633,8 @@ static LV2_Handle fp_instantiate(const LV2_Descriptor *d, double rate, const cha
     for (i = 0; f && f[i]; i++)
         if (!strcmp(f[i]->URI, LV2_URID__map))
             z->map = (LV2_URID_Map *)f[i]->data;
+        else if (!strcmp(f[i]->URI, LV2_OPTIONS__options))
+            opts = (const LV2_Options_Option *)f[i]->data;
     if (!z->map) {
         fprintf(stderr, "fm1player: the host gives no urid:map\n");
         free(z);
@@ -1648,6 +1680,23 @@ static LV2_Handle fp_instantiate(const LV2_Descriptor *d, double rate, const cha
     z->clock = CLK_TRANSPORT;
     z->tr.cont_k = -1;
     z->ratio = 44100.0 / (rate > 1000.0 ? rate : 44100.0);
+    {                                                    /* the host's period, if it says (see AR_TARGET) */
+        LV2_URID nom = z->map->map(z->map->handle, LV2_BUF_SIZE__nominalBlockLength);
+        LV2_URID max = z->map->map(z->map->handle, LV2_BUF_SIZE__maxBlockLength);
+        int32_t vn = 0, vm = 0;
+        for (i = 0; opts && opts[i].key; i++)
+            if (opts[i].type == z->t_int && opts[i].size == sizeof(int32_t) && opts[i].value) {
+                if (opts[i].key == nom)
+                    vn = *(const int32_t *)opts[i].value;
+                else if (opts[i].key == max)
+                    vm = *(const int32_t *)opts[i].value;
+            }
+        if (vn <= 0 && vm > 0 && vm <= (int32_t)FP_OPT_MAXP)
+            vn = vm;
+        fp_period_opt = vn > 0 ? fp_dev_frames(z, (uint32_t)vn) : 0u;
+        __atomic_store_n(&fp_period, fp_period_opt > FP_DUET_P ? fp_period_opt : FP_DUET_P, __ATOMIC_RELAXED);
+        __atomic_store_n(&fp_period_reset, 0, __ATOMIC_RELAXED);
+    }
     z->last_due = fp_due = __atomic_load_n(&fp_ar, __ATOMIC_RELAXED);
     fp_instances = 1;
     fp_want = fpp_fixed;                                 /* (-1: the first firmware, once the controls ran) */
@@ -1817,6 +1866,17 @@ static void fp_run_cb(LV2_Handle h, uint32_t n)
             fp_run_policy = SCHED_OTHER;
         }
     }
+    {                                                    /* the period: the ring grows with it (see AR_TARGET) */
+        uint32_t p = fp_dev_frames(z, n), cur = __atomic_load_n(&fp_period, __ATOMIC_RELAXED);
+        if (__atomic_load_n(&fp_period_reset, __ATOMIC_ACQUIRE)) {   /* power-on: down to this period (or the options') */
+            __atomic_store_n(&fp_period_reset, 0, __ATOMIC_RELAXED);
+            cur = 0;
+            if (p < fp_period_opt)
+                p = fp_period_opt;
+        }
+        if (p > cur)
+            __atomic_store_n(&fp_period, p, __ATOMIC_RELAXED);
+    }
     fp_low_mode(z);
     z->rd = __atomic_load_n(&fp_ar, __ATOMIC_ACQUIRE);
     z->tr.frame = 0;
@@ -1975,6 +2035,8 @@ LV2_SYMBOL_EXPORT int fm1player_debug(int what)
     if (what == 7) return __atomic_load_n(&fp_owner, __ATOMIC_ACQUIRE);
     if (what == 8) return fp_ws_got;
     if (what == 9) return (int)AR_TARGET;
+    if (what == 10) return (int)FP_LAT;
+    if (what == 11) return (int)__atomic_load_n(&fp_period, __ATOMIC_RELAXED);
     return -999;
 }
 #ifdef FM1_BURST_STATS

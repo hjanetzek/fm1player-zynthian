@@ -61,7 +61,9 @@ zynthian package) do contain the built cores (not the gated ones: `FM1_GATED=0`)
   come from the shared memory).
 - Events are timestamped: everything `run()` queues (MIDI, port changes, clock) carries the device sample it is due at
   (`fp_ar` at frame 0 + the frame offset at 44.1 kHz + a fixed FP_LAT: the firmware's ring + 9.0 ms, 26.3 ms for most,
-  42.6 ms for ZEN-1; Low 7.8 ms), and the worker applies it before that device ms.
+  42.6 ms for ZEN-1; Low 7.8 ms), and the worker applies it before that device ms. The ring (AR_TARGET) is the
+  firmware's base (measured at the Duet's period, 256 frames at 48 kHz) plus the host period's excess over that: the
+  period from the buf-size options at instantiate and the largest `n` run() sees (FP_LAT follows: 42.3 ms at 1024).
   So the latency is fixed and the jitter at most 1 ms (before: a period plus the worker's bursts).
 - `clock` (Off / Transport / MIDI in, default Transport) is an enumerated control port. Transport makes 24-ppqn MIDI clock
   plus FA / FB / FC / F2 from `time:Position`, which jalv writes into every atom input on each transport change (the
